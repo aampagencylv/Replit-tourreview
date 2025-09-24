@@ -5,23 +5,24 @@ import { Upload } from "lucide-react";
 
 interface UploadProgressProps {
   progress: number;
-  onProgressUpdate: (progress: number) => void;
+  onProgressUpdate: (progressOrUpdater: number | ((prev: number) => number)) => void;
 }
 
 export default function UploadProgress({ progress, onProgressUpdate }: UploadProgressProps) {
   useEffect(() => {
     // Simulate upload progress
-    const interval = setInterval(() => {
+    let intervalId: NodeJS.Timeout;
+    intervalId = setInterval(() => {
       onProgressUpdate((prev: number) => {
         if (prev >= 100) {
-          clearInterval(interval);
+          clearInterval(intervalId);
           return 100;
         }
         return prev + Math.random() * 10;
       });
     }, 200);
 
-    return () => clearInterval(interval);
+    return () => clearInterval(intervalId);
   }, [onProgressUpdate]);
 
   return (

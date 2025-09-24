@@ -21,13 +21,20 @@ export async function sendEmail(params: EmailParams): Promise<boolean> {
   }
 
   try {
-    await resend.emails.send({
+    const emailOptions: any = {
       from: params.from,
       to: params.to,
       subject: params.subject,
-      text: params.text,
-      html: params.html,
-    });
+    };
+    
+    if (params.html) {
+      emailOptions.html = params.html;
+    }
+    if (params.text) {
+      emailOptions.text = params.text;
+    }
+    
+    await resend.emails.send(emailOptions);
     return true;
   } catch (error) {
     console.error('Resend email error:', error);

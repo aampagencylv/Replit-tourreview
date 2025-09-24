@@ -56,7 +56,7 @@ export async function sendTestimonialNotification(
 
   return sendEmail({
     to: businessEmail,
-    from: process.env.SENDGRID_FROM_EMAIL || 'noreply@testimonial-pro.com',
+    from: (process.env.SENDGRID_FROM_EMAIL as string) || 'noreply@testimonial-pro.com',
     subject,
     html,
     text: `New video testimonial received from ${customerName} for ${campaignName}. Testimonial ID: ${testimonialId}`
