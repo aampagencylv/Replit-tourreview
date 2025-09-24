@@ -27,6 +27,27 @@ export default function TestimonialForm() {
     enabled: !!params?.campaignId,
   });
 
+  const textTestimonialMutation = useMutation({
+    mutationFn: async (data: { customerName: string; customerEmail: string; testimonialText: string; rating: number }) => {
+      return apiRequest('POST', '/api/testimonials/text', {
+        campaignId: params!.campaignId,
+        ...data
+      });
+    },
+    onSuccess: (_, variables) => {
+      // Only invalidate if we have a real campaign, not fallback
+      if (campaign) {
+        queryClient.invalidateQueries({ queryKey: ['/api/campaigns', params?.campaignId] });
+      }
+      // Use the submitted variables rating instead of potentially stale state
+      if (variables.rating >= 4) {
+        setStep("google-prompt");
+      } else {
+        setStep("success");
+      }
+    }
+  });
+
   // Fallback test campaign for development/testing
   const fallbackCampaign: Campaign = {
     id: params?.campaignId || 'demo-campaign',
@@ -69,27 +90,6 @@ export default function TestimonialForm() {
     setVideoBlob(blob);
     setStep("video-details");
   };
-
-  const textTestimonialMutation = useMutation({
-    mutationFn: async (data: { customerName: string; customerEmail: string; testimonialText: string; rating: number }) => {
-      return apiRequest('POST', '/api/testimonials/text', {
-        campaignId: params!.campaignId,
-        ...data
-      });
-    },
-    onSuccess: (_, variables) => {
-      // Only invalidate if we have a real campaign, not fallback
-      if (campaign) {
-        queryClient.invalidateQueries({ queryKey: ['/api/campaigns', params?.campaignId] });
-      }
-      // Use the submitted variables rating instead of potentially stale state
-      if (variables.rating >= 4) {
-        setStep("google-prompt");
-      } else {
-        setStep("success");
-      }
-    }
-  });
 
   const handleVideoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
