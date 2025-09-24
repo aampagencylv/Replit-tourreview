@@ -6,11 +6,13 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import TestimonialForm from "@/pages/testimonial-form";
+import ContactsPage from "@/pages/contacts";
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={Dashboard} />
+      <Route path="/contacts" component={ContactsPage} />
       <Route path="/testimonial/:campaignId" component={TestimonialForm} />
       <Route component={NotFound} />
     </Switch>
