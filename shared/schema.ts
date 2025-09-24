@@ -51,6 +51,50 @@ export const thankYouVideos = pgTable("thank_you_videos", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+export const contacts = pgTable("contacts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  name: text("name").notNull(),
+  email: text("email"),
+  phone: text("phone"),
+  tags: text("tags").array().default([]),
+  notes: text("notes"),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const testimonialRequests = pgTable("testimonial_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  campaignId: varchar("campaign_id").references(() => campaigns.id).notNull(),
+  contactId: varchar("contact_id").references(() => contacts.id).notNull(),
+  method: text("method").notNull(), // "email" or "sms"
+  status: text("status").notNull().default("pending"), // "pending", "sent", "opened", "responded", "failed"
+  sentAt: timestamp("sent_at"),
+  openedAt: timestamp("opened_at"),
+  respondedAt: timestamp("responded_at"),
+  errorMessage: text("error_message"),
+  testimonialId: varchar("testimonial_id").references(() => testimonials.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const automationSchedules = pgTable("automation_schedules", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  campaignId: varchar("campaign_id").references(() => campaigns.id).notNull(),
+  name: text("name").notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  triggerType: text("trigger_type").notNull(), // "immediate", "delayed", "recurring"
+  delayHours: integer("delay_hours").default(0), // For delayed triggers
+  methods: text("methods").array().notNull(), // ["email", "sms"]
+  contactTags: text("contact_tags").array().default([]), // Filter by contact tags
+  emailTemplate: text("email_template"),
+  smsTemplate: text("sms_template"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const insertBusinessSchema = createInsertSchema(businesses).omit({
   id: true,
   createdAt: true,
