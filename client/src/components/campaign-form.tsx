@@ -22,6 +22,8 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
     description: "",
     questions: "",
     webhookUrl: "",
+    googleReviewUrl: "",
+    backgroundVideoUrl: "",
   });
 
   const createCampaignMutation = useMutation({
@@ -60,6 +62,8 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
       description: formData.description || null,
       questions: questions.length > 0 ? questions : null,
       webhookUrl: formData.webhookUrl || null,
+      googleReviewUrl: formData.googleReviewUrl || null,
+      backgroundVideoUrl: formData.backgroundVideoUrl || null,
       isActive: true,
       thankYouVideoUrl: null,
     });
@@ -137,6 +141,36 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
                   />
                   <p className="text-xs text-muted-foreground mt-1">
                     For Zapier integration and SMS campaigns
+                  </p>
+                </div>
+                
+                <div>
+                  <Label htmlFor="googleReviewUrl">Google Review Link (Optional)</Label>
+                  <Input
+                    id="googleReviewUrl"
+                    type="url"
+                    value={formData.googleReviewUrl}
+                    onChange={(e) => setFormData({ ...formData, googleReviewUrl: e.target.value })}
+                    placeholder="https://g.page/r/CTGoKI6yd4tvEBM/review"
+                    data-testid="input-campaign-google-review"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Direct customers to leave Google reviews
+                  </p>
+                </div>
+                
+                <div>
+                  <Label htmlFor="backgroundVideoUrl">Background Video URL (Optional)</Label>
+                  <Input
+                    id="backgroundVideoUrl"
+                    type="url"
+                    value={formData.backgroundVideoUrl}
+                    onChange={(e) => setFormData({ ...formData, backgroundVideoUrl: e.target.value })}
+                    placeholder="https://your-video-url.com/welcome.mp4"
+                    data-testid="input-campaign-background-video"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Video to play before testimonial choices
                   </p>
                 </div>
                 

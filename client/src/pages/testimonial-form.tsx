@@ -56,6 +56,8 @@ export default function TestimonialForm() {
     description: 'Demo testimonial collection',
     questions: ['How was your experience?', 'Would you recommend us?'],
     webhookUrl: null,
+    googleReviewUrl: null,
+    backgroundVideoUrl: null,
     isActive: true,
     thankYouVideoUrl: null,
     responseCount: 0,
@@ -158,6 +160,22 @@ export default function TestimonialForm() {
         <CardContent className="p-8">
           {step === "choice" && (
             <div className="text-center space-y-12">
+              {/* Background Video (if available) */}
+              {activeCampaign.backgroundVideoUrl && (
+                <div className="mb-8">
+                  <video 
+                    className="w-full max-w-md mx-auto rounded-lg shadow-lg" 
+                    controls 
+                    autoPlay 
+                    muted
+                    data-testid="background-video"
+                  >
+                    <source src={activeCampaign.backgroundVideoUrl} type="video/mp4" />
+                    Your browser does not support the video tag.
+                  </video>
+                </div>
+              )}
+              
               {/* Company Logo/Branding */}
               <div className="text-center">
                 <div className="h-20 w-20 bg-blue-600 rounded-lg flex items-center justify-center mx-auto mb-4">
@@ -345,8 +363,10 @@ export default function TestimonialForm() {
               <div className="space-y-4">
                 <Button 
                   onClick={() => {
-                    // Open Google reviews (business would configure this URL)
-                    window.open('https://www.google.com/search?q=' + encodeURIComponent(activeCampaign.name + ' reviews'), '_blank');
+                    // Open Google reviews using configured URL or fallback to search
+                    const reviewUrl = activeCampaign.googleReviewUrl || 
+                      'https://www.google.com/search?q=' + encodeURIComponent(activeCampaign.name + ' reviews');
+                    window.open(reviewUrl, '_blank');
                     setStep("success");
                   }}
                   className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"

@@ -328,6 +328,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Background video upload for campaigns
+  app.post('/api/campaigns/:id/background-video', upload.single('backgroundVideo'), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: 'Background video file is required' });
+      }
+
+      const backgroundVideoUrl = `/uploads/${req.file.filename}`;
+      
+      // Update the campaign with the new background video URL
+      const campaign = await storage.updateCampaign(req.params.id, {
+        backgroundVideoUrl
+      });
+
+      if (!campaign) {
+        return res.status(404).json({ message: 'Campaign not found' });
+      }
+
+      res.json({ 
+        backgroundVideoUrl,
+        message: 'Background video uploaded successfully'
+      });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
   // Get embed code
   app.get('/api/embed/:businessId', async (req, res) => {
     try {
