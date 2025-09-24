@@ -77,7 +77,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updates = req.body;
       
       // Validate allowed fields for business updates  
-      const allowedFields = ['name', 'email', 'serviceTypes', 'webhookUrl', 'googleReviewUrl'];
+      const allowedFields = ['name', 'email', 'serviceTypes', 'webhookUrl', 'googleReviewUrl', 'tripadvisorReviewUrl', 'ratingThreshold', 'ratingStyle'];
       const updateData: any = {};
       
       for (const field of allowedFields) {

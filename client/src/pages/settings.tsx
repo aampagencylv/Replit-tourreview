@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { X, Plus } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -78,6 +79,10 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
 
   const handleUpdateTripAdvisorUrl = (tripadvisorReviewUrl: string) => {
     updateBusinessMutation.mutate({ tripadvisorReviewUrl: tripadvisorReviewUrl || null });
+  };
+
+  const handleUpdateRatingStyle = (ratingStyle: string) => {
+    updateBusinessMutation.mutate({ ratingStyle: ratingStyle || "emoji" });
   };
 
   if (isLoading) {
@@ -228,6 +233,25 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
             />
             <p className="text-xs text-muted-foreground">
               Direct customers to leave TripAdvisor reviews (great for hospitality and travel businesses)
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="ratingStyle">Customer Rating Style</Label>
+            <Select 
+              value={business.ratingStyle || "emoji"} 
+              onValueChange={handleUpdateRatingStyle}
+            >
+              <SelectTrigger data-testid="select-rating-style">
+                <SelectValue placeholder="Choose rating style" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="emoji">Happy/Sad Face</SelectItem>
+                <SelectItem value="stars">5-Star Rating</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              How customers will rate their experience: emoji faces or traditional star ratings
             </p>
           </div>
 

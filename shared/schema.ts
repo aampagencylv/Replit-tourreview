@@ -12,6 +12,7 @@ export const businesses = pgTable("businesses", {
   googleReviewUrl: text("google_review_url"), // Google Business Profile review link
   tripadvisorReviewUrl: text("tripadvisor_review_url"), // TripAdvisor review link
   ratingThreshold: integer("rating_threshold").default(4).notNull(), // Minimum rating for public review prompt
+  ratingStyle: text("rating_style").default("emoji").notNull(), // "emoji" or "stars" for initial rating choice
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
