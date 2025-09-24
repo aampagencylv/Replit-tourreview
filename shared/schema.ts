@@ -116,6 +116,23 @@ export const insertThankYouVideoSchema = createInsertSchema(thankYouVideos).omit
   createdAt: true,
 });
 
+export const insertContactSchema = createInsertSchema(contacts).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertTestimonialRequestSchema = createInsertSchema(testimonialRequests).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertAutomationScheduleSchema = createInsertSchema(automationSchedules).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export type Business = typeof businesses.$inferSelect;
 export type InsertBusiness = z.infer<typeof insertBusinessSchema>;
 export type Campaign = typeof campaigns.$inferSelect;
@@ -124,3 +141,9 @@ export type Testimonial = typeof testimonials.$inferSelect;
 export type InsertTestimonial = z.infer<typeof insertTestimonialSchema>;
 export type ThankYouVideo = typeof thankYouVideos.$inferSelect;
 export type InsertThankYouVideo = z.infer<typeof insertThankYouVideoSchema>;
+export type Contact = typeof contacts.$inferSelect;
+export type InsertContact = z.infer<typeof insertContactSchema>;
+export type TestimonialRequest = typeof testimonialRequests.$inferSelect;
+export type InsertTestimonialRequest = z.infer<typeof insertTestimonialRequestSchema>;
+export type AutomationSchedule = typeof automationSchedules.$inferSelect;
+export type InsertAutomationSchedule = z.infer<typeof insertAutomationScheduleSchema>;

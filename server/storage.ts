@@ -3,7 +3,10 @@ import {
   type Campaign, type InsertCampaign,
   type Testimonial, type InsertTestimonial,
   type ThankYouVideo, type InsertThankYouVideo,
-  businesses, campaigns, testimonials, thankYouVideos
+  type Contact, type InsertContact,
+  type TestimonialRequest, type InsertTestimonialRequest,
+  type AutomationSchedule, type InsertAutomationSchedule,
+  businesses, campaigns, testimonials, thankYouVideos, contacts, testimonialRequests, automationSchedules
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { drizzle } from "drizzle-orm/neon-http";
@@ -33,6 +36,27 @@ export interface IStorage {
   getThankYouVideosByBusiness(businessId: string): Promise<ThankYouVideo[]>;
   createThankYouVideo(video: InsertThankYouVideo): Promise<ThankYouVideo>;
   deleteThankYouVideo(id: string): Promise<boolean>;
+  
+  // Contact methods
+  getContact(id: string): Promise<Contact | undefined>;
+  getContactsByBusiness(businessId: string): Promise<Contact[]>;
+  createContact(contact: InsertContact): Promise<Contact>;
+  updateContact(id: string, updates: Partial<Contact>): Promise<Contact | undefined>;
+  deleteContact(id: string): Promise<boolean>;
+  
+  // Testimonial Request methods
+  getTestimonialRequest(id: string): Promise<TestimonialRequest | undefined>;
+  getTestimonialRequestsByBusiness(businessId: string): Promise<TestimonialRequest[]>;
+  getTestimonialRequestsByCampaign(campaignId: string): Promise<TestimonialRequest[]>;
+  createTestimonialRequest(request: InsertTestimonialRequest): Promise<TestimonialRequest>;
+  updateTestimonialRequestStatus(id: string, status: string, data?: { sentAt?: Date, openedAt?: Date, respondedAt?: Date, errorMessage?: string }): Promise<TestimonialRequest | undefined>;
+  
+  // Automation Schedule methods
+  getAutomationSchedule(id: string): Promise<AutomationSchedule | undefined>;
+  getAutomationSchedulesByBusiness(businessId: string): Promise<AutomationSchedule[]>;
+  createAutomationSchedule(schedule: InsertAutomationSchedule): Promise<AutomationSchedule>;
+  updateAutomationSchedule(id: string, updates: Partial<AutomationSchedule>): Promise<AutomationSchedule | undefined>;
+  deleteAutomationSchedule(id: string): Promise<boolean>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -137,6 +161,86 @@ export class DatabaseStorage implements IStorage {
     const result = await this.db.delete(thankYouVideos).where(eq(thankYouVideos.id, id));
     return result.rowCount > 0;
   }
+
+  // Contact methods
+  async getContact(id: string): Promise<Contact | undefined> {
+    const result = await this.db.select().from(contacts).where(eq(contacts.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getContactsByBusiness(businessId: string): Promise<Contact[]> {
+    return await this.db.select().from(contacts).where(eq(contacts.businessId, businessId));
+  }
+
+  async createContact(insertContact: InsertContact): Promise<Contact> {
+    const result = await this.db.insert(contacts).values(insertContact).returning();
+    return result[0];
+  }
+
+  async updateContact(id: string, updates: Partial<Contact>): Promise<Contact | undefined> {
+    const result = await this.db.update(contacts).set(updates).where(eq(contacts.id, id)).returning();
+    return result[0];
+  }
+
+  async deleteContact(id: string): Promise<boolean> {
+    const result = await this.db.delete(contacts).where(eq(contacts.id, id));
+    return result.rowCount > 0;
+  }
+
+  // Testimonial Request methods
+  async getTestimonialRequest(id: string): Promise<TestimonialRequest | undefined> {
+    const result = await this.db.select().from(testimonialRequests).where(eq(testimonialRequests.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getTestimonialRequestsByBusiness(businessId: string): Promise<TestimonialRequest[]> {
+    return await this.db.select().from(testimonialRequests).where(eq(testimonialRequests.businessId, businessId));
+  }
+
+  async getTestimonialRequestsByCampaign(campaignId: string): Promise<TestimonialRequest[]> {
+    return await this.db.select().from(testimonialRequests).where(eq(testimonialRequests.campaignId, campaignId));
+  }
+
+  async createTestimonialRequest(insertRequest: InsertTestimonialRequest): Promise<TestimonialRequest> {
+    const result = await this.db.insert(testimonialRequests).values(insertRequest).returning();
+    return result[0];
+  }
+
+  async updateTestimonialRequestStatus(id: string, status: string, data?: { sentAt?: Date, openedAt?: Date, respondedAt?: Date, errorMessage?: string }): Promise<TestimonialRequest | undefined> {
+    const updates: any = { status };
+    if (data?.sentAt) updates.sentAt = data.sentAt;
+    if (data?.openedAt) updates.openedAt = data.openedAt;
+    if (data?.respondedAt) updates.respondedAt = data.respondedAt;
+    if (data?.errorMessage) updates.errorMessage = data.errorMessage;
+    
+    const result = await this.db.update(testimonialRequests).set(updates).where(eq(testimonialRequests.id, id)).returning();
+    return result[0];
+  }
+
+  // Automation Schedule methods
+  async getAutomationSchedule(id: string): Promise<AutomationSchedule | undefined> {
+    const result = await this.db.select().from(automationSchedules).where(eq(automationSchedules.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getAutomationSchedulesByBusiness(businessId: string): Promise<AutomationSchedule[]> {
+    return await this.db.select().from(automationSchedules).where(eq(automationSchedules.businessId, businessId));
+  }
+
+  async createAutomationSchedule(insertSchedule: InsertAutomationSchedule): Promise<AutomationSchedule> {
+    const result = await this.db.insert(automationSchedules).values(insertSchedule).returning();
+    return result[0];
+  }
+
+  async updateAutomationSchedule(id: string, updates: Partial<AutomationSchedule>): Promise<AutomationSchedule | undefined> {
+    const result = await this.db.update(automationSchedules).set(updates).where(eq(automationSchedules.id, id)).returning();
+    return result[0];
+  }
+
+  async deleteAutomationSchedule(id: string): Promise<boolean> {
+    const result = await this.db.delete(automationSchedules).where(eq(automationSchedules.id, id));
+    return result.rowCount > 0;
+  }
 }
 
 export class MemStorage implements IStorage {
@@ -144,12 +248,18 @@ export class MemStorage implements IStorage {
   private campaigns: Map<string, Campaign>;
   private testimonials: Map<string, Testimonial>;
   private thankYouVideos: Map<string, ThankYouVideo>;
+  private contacts: Map<string, Contact>;
+  private testimonialRequests: Map<string, TestimonialRequest>;
+  private automationSchedules: Map<string, AutomationSchedule>;
 
   constructor() {
     this.businesses = new Map();
     this.campaigns = new Map();
     this.testimonials = new Map();
     this.thankYouVideos = new Map();
+    this.contacts = new Map();
+    this.testimonialRequests = new Map();
+    this.automationSchedules = new Map();
   }
 
   // Business methods
@@ -195,6 +305,8 @@ export class MemStorage implements IStorage {
       questions: insertCampaign.questions ?? null,
       webhookUrl: insertCampaign.webhookUrl ?? null,
       thankYouVideoUrl: insertCampaign.thankYouVideoUrl ?? null,
+      googleReviewUrl: insertCampaign.googleReviewUrl ?? null,
+      backgroundVideoUrl: insertCampaign.backgroundVideoUrl ?? null,
       isActive: insertCampaign.isActive ?? true,
       responseCount: 0,
       createdAt: new Date(),
@@ -285,6 +397,137 @@ export class MemStorage implements IStorage {
 
   async deleteThankYouVideo(id: string): Promise<boolean> {
     return this.thankYouVideos.delete(id);
+  }
+
+  // Contact methods
+  async getContact(id: string): Promise<Contact | undefined> {
+    return this.contacts.get(id);
+  }
+
+  async getContactsByBusiness(businessId: string): Promise<Contact[]> {
+    return Array.from(this.contacts.values()).filter(
+      (contact) => contact.businessId === businessId
+    );
+  }
+
+  async createContact(insertContact: InsertContact): Promise<Contact> {
+    const id = randomUUID();
+    const contact: Contact = {
+      ...insertContact,
+      id,
+      email: insertContact.email ?? null,
+      phone: insertContact.phone ?? null,
+      notes: insertContact.notes ?? null,
+      tags: insertContact.tags ?? [],
+      isActive: insertContact.isActive ?? true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.contacts.set(id, contact);
+    return contact;
+  }
+
+  async updateContact(id: string, updates: Partial<Contact>): Promise<Contact | undefined> {
+    const contact = this.contacts.get(id);
+    if (!contact) return undefined;
+    
+    const updatedContact = { ...contact, ...updates, updatedAt: new Date() };
+    this.contacts.set(id, updatedContact);
+    return updatedContact;
+  }
+
+  async deleteContact(id: string): Promise<boolean> {
+    return this.contacts.delete(id);
+  }
+
+  // Testimonial Request methods
+  async getTestimonialRequest(id: string): Promise<TestimonialRequest | undefined> {
+    return this.testimonialRequests.get(id);
+  }
+
+  async getTestimonialRequestsByBusiness(businessId: string): Promise<TestimonialRequest[]> {
+    return Array.from(this.testimonialRequests.values()).filter(
+      (request) => request.businessId === businessId
+    );
+  }
+
+  async getTestimonialRequestsByCampaign(campaignId: string): Promise<TestimonialRequest[]> {
+    return Array.from(this.testimonialRequests.values()).filter(
+      (request) => request.campaignId === campaignId
+    );
+  }
+
+  async createTestimonialRequest(insertRequest: InsertTestimonialRequest): Promise<TestimonialRequest> {
+    const id = randomUUID();
+    const request: TestimonialRequest = {
+      ...insertRequest,
+      id,
+      status: insertRequest.status ?? "pending",
+      sentAt: insertRequest.sentAt ?? null,
+      openedAt: insertRequest.openedAt ?? null,
+      respondedAt: insertRequest.respondedAt ?? null,
+      errorMessage: insertRequest.errorMessage ?? null,
+      testimonialId: insertRequest.testimonialId ?? null,
+      createdAt: new Date(),
+    };
+    this.testimonialRequests.set(id, request);
+    return request;
+  }
+
+  async updateTestimonialRequestStatus(id: string, status: string, data?: { sentAt?: Date, openedAt?: Date, respondedAt?: Date, errorMessage?: string }): Promise<TestimonialRequest | undefined> {
+    const request = this.testimonialRequests.get(id);
+    if (!request) return undefined;
+    
+    const updates: any = { status };
+    if (data?.sentAt) updates.sentAt = data.sentAt;
+    if (data?.openedAt) updates.openedAt = data.openedAt;
+    if (data?.respondedAt) updates.respondedAt = data.respondedAt;
+    if (data?.errorMessage) updates.errorMessage = data.errorMessage;
+    
+    const updatedRequest = { ...request, ...updates };
+    this.testimonialRequests.set(id, updatedRequest);
+    return updatedRequest;
+  }
+
+  // Automation Schedule methods
+  async getAutomationSchedule(id: string): Promise<AutomationSchedule | undefined> {
+    return this.automationSchedules.get(id);
+  }
+
+  async getAutomationSchedulesByBusiness(businessId: string): Promise<AutomationSchedule[]> {
+    return Array.from(this.automationSchedules.values()).filter(
+      (schedule) => schedule.businessId === businessId
+    );
+  }
+
+  async createAutomationSchedule(insertSchedule: InsertAutomationSchedule): Promise<AutomationSchedule> {
+    const id = randomUUID();
+    const schedule: AutomationSchedule = {
+      ...insertSchedule,
+      id,
+      isActive: insertSchedule.isActive ?? true,
+      delayHours: insertSchedule.delayHours ?? 0,
+      contactTags: insertSchedule.contactTags ?? [],
+      emailTemplate: insertSchedule.emailTemplate ?? null,
+      smsTemplate: insertSchedule.smsTemplate ?? null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.automationSchedules.set(id, schedule);
+    return schedule;
+  }
+
+  async updateAutomationSchedule(id: string, updates: Partial<AutomationSchedule>): Promise<AutomationSchedule | undefined> {
+    const schedule = this.automationSchedules.get(id);
+    if (!schedule) return undefined;
+    
+    const updatedSchedule = { ...schedule, ...updates, updatedAt: new Date() };
+    this.automationSchedules.set(id, updatedSchedule);
+    return updatedSchedule;
+  }
+
+  async deleteAutomationSchedule(id: string): Promise<boolean> {
+    return this.automationSchedules.delete(id);
   }
 }
 

@@ -9,9 +9,12 @@ import {
   insertBusinessSchema, 
   insertCampaignSchema, 
   insertTestimonialSchema, 
-  insertThankYouVideoSchema 
+  insertThankYouVideoSchema,
+  insertContactSchema,
+  insertTestimonialRequestSchema,
+  insertAutomationScheduleSchema
 } from "@shared/schema";
-import { sendTestimonialNotification } from "./services/resend";
+import { sendTestimonialNotification, sendTestimonialRequest } from "./services/resend";
 
 // Configure multer for file uploads
 const uploadStorage = multer.diskStorage({
@@ -371,6 +374,169 @@ export async function registerRoutes(app: Express): Promise<Server> {
       `;
       
       res.json({ embedCode, testimonialCount: testimonials.length });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Contact Management Routes
+  app.get('/api/businesses/:businessId/contacts', async (req, res) => {
+    try {
+      const contacts = await storage.getContactsByBusiness(req.params.businessId);
+      res.json(contacts);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post('/api/contacts', async (req, res) => {
+    try {
+      const contactData = insertContactSchema.parse(req.body);
+      const contact = await storage.createContact(contactData);
+      res.json(contact);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.put('/api/contacts/:id', async (req, res) => {
+    try {
+      const updates = req.body;
+      const contact = await storage.updateContact(req.params.id, updates);
+      if (!contact) {
+        return res.status(404).json({ message: 'Contact not found' });
+      }
+      res.json(contact);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  app.delete('/api/contacts/:id', async (req, res) => {
+    try {
+      const success = await storage.deleteContact(req.params.id);
+      if (!success) {
+        return res.status(404).json({ message: 'Contact not found' });
+      }
+      res.json({ message: 'Contact deleted successfully' });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Testimonial Request Routes
+  app.get('/api/businesses/:businessId/testimonial-requests', async (req, res) => {
+    try {
+      const requests = await storage.getTestimonialRequestsByBusiness(req.params.businessId);
+      res.json(requests);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post('/api/testimonial-requests/send', async (req, res) => {
+    try {
+      const { businessId, campaignId, contactIds, customMessage } = req.body;
+      
+      if (!businessId || !campaignId || !contactIds || !Array.isArray(contactIds)) {
+        return res.status(400).json({ message: 'Missing required fields' });
+      }
+
+      const business = await storage.getBusiness(businessId);
+      const campaign = await storage.getCampaign(campaignId);
+      
+      if (!business || !campaign) {
+        return res.status(404).json({ message: 'Business or campaign not found' });
+      }
+
+      const results = [];
+      
+      for (const contactId of contactIds) {
+        const contact = await storage.getContact(contactId);
+        if (!contact || !contact.email) {
+          results.push({ contactId, status: 'failed', error: 'Contact not found or no email' });
+          continue;
+        }
+
+        // Create testimonial request record
+        const request = await storage.createTestimonialRequest({
+          businessId,
+          campaignId,
+          contactId,
+          method: 'email',
+          status: 'pending'
+        });
+
+        // Generate testimonial link
+        const testimonialLink = `${req.protocol}://${req.get('host')}/testimonial/${campaignId}`;
+
+        try {
+          // Send email using Resend
+          const emailSent = await sendTestimonialRequest(
+            contact.email,
+            contact.name,
+            business.name,
+            campaign.name,
+            testimonialLink,
+            customMessage
+          );
+
+          if (emailSent) {
+            await storage.updateTestimonialRequestStatus(request.id, 'sent', {
+              sentAt: new Date()
+            });
+            results.push({ contactId, status: 'sent', requestId: request.id });
+          } else {
+            await storage.updateTestimonialRequestStatus(request.id, 'failed', {
+              errorMessage: 'Email sending failed'
+            });
+            results.push({ contactId, status: 'failed', error: 'Email sending failed' });
+          }
+        } catch (error: any) {
+          await storage.updateTestimonialRequestStatus(request.id, 'failed', {
+            errorMessage: error.message
+          });
+          results.push({ contactId, status: 'failed', error: error.message });
+        }
+      }
+
+      res.json({ results, message: `Sent ${results.filter(r => r.status === 'sent').length} of ${contactIds.length} requests` });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Bulk contact import
+  app.post('/api/businesses/:businessId/contacts/import', async (req, res) => {
+    try {
+      const { contacts } = req.body;
+      const businessId = req.params.businessId;
+      
+      if (!Array.isArray(contacts)) {
+        return res.status(400).json({ message: 'Contacts must be an array' });
+      }
+
+      const results = [];
+      
+      for (const contactData of contacts) {
+        try {
+          const contact = await storage.createContact({
+            ...contactData,
+            businessId
+          });
+          results.push({ success: true, contact });
+        } catch (error: any) {
+          results.push({ success: false, error: error.message, data: contactData });
+        }
+      }
+
+      const successCount = results.filter(r => r.success).length;
+      res.json({ 
+        results, 
+        message: `Imported ${successCount} of ${contacts.length} contacts`,
+        successCount,
+        totalCount: contacts.length
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
