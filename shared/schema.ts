@@ -29,7 +29,10 @@ export const testimonials = pgTable("testimonials", {
   campaignId: varchar("campaign_id").references(() => campaigns.id).notNull(),
   customerName: text("customer_name").notNull(),
   customerEmail: text("customer_email"),
-  videoUrl: text("video_url").notNull(),
+  type: text("type").notNull(), // "video" or "text"
+  videoUrl: text("video_url"), // Optional for text testimonials
+  testimonialText: text("testimonial_text"), // For text testimonials
+  rating: integer("rating"), // 1-5 stars for text testimonials
   transcript: text("transcript"),
   duration: integer("duration"),
   fileSize: integer("file_size"),

@@ -2,9 +2,13 @@ import {
   type Business, type InsertBusiness,
   type Campaign, type InsertCampaign,
   type Testimonial, type InsertTestimonial,
-  type ThankYouVideo, type InsertThankYouVideo
+  type ThankYouVideo, type InsertThankYouVideo,
+  businesses, campaigns, testimonials, thankYouVideos
 } from "@shared/schema";
 import { randomUUID } from "crypto";
+import { drizzle } from "drizzle-orm/neon-http";
+import { neon } from "@neondatabase/serverless";
+import { eq, and } from "drizzle-orm";
 
 export interface IStorage {
   // Business methods
@@ -29,6 +33,110 @@ export interface IStorage {
   getThankYouVideosByBusiness(businessId: string): Promise<ThankYouVideo[]>;
   createThankYouVideo(video: InsertThankYouVideo): Promise<ThankYouVideo>;
   deleteThankYouVideo(id: string): Promise<boolean>;
+}
+
+export class DatabaseStorage implements IStorage {
+  private db: ReturnType<typeof drizzle>;
+
+  constructor() {
+    if (!process.env.DATABASE_URL) {
+      throw new Error("DATABASE_URL environment variable is required");
+    }
+    try {
+      const sql = neon(process.env.DATABASE_URL);
+      this.db = drizzle(sql);
+    } catch (error) {
+      throw new Error(`Database initialization failed: ${error}`);
+    }
+  }
+
+  // Business methods
+  async getBusiness(id: string): Promise<Business | undefined> {
+    const result = await this.db.select().from(businesses).where(eq(businesses.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getBusinessByEmail(email: string): Promise<Business | undefined> {
+    const result = await this.db.select().from(businesses).where(eq(businesses.email, email)).limit(1);
+    return result[0];
+  }
+
+  async createBusiness(insertBusiness: InsertBusiness): Promise<Business> {
+    const result = await this.db.insert(businesses).values(insertBusiness).returning();
+    return result[0];
+  }
+
+  // Campaign methods
+  async getCampaign(id: string): Promise<Campaign | undefined> {
+    const result = await this.db.select().from(campaigns).where(eq(campaigns.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getCampaignsByBusiness(businessId: string): Promise<Campaign[]> {
+    return await this.db.select().from(campaigns).where(eq(campaigns.businessId, businessId));
+  }
+
+  async createCampaign(insertCampaign: InsertCampaign): Promise<Campaign> {
+    const result = await this.db.insert(campaigns).values(insertCampaign).returning();
+    return result[0];
+  }
+
+  async updateCampaign(id: string, updates: Partial<Campaign>): Promise<Campaign | undefined> {
+    const result = await this.db.update(campaigns).set(updates).where(eq(campaigns.id, id)).returning();
+    return result[0];
+  }
+
+  // Testimonial methods
+  async getTestimonial(id: string): Promise<Testimonial | undefined> {
+    const result = await this.db.select().from(testimonials).where(eq(testimonials.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getTestimonialsByCampaign(campaignId: string): Promise<Testimonial[]> {
+    return await this.db.select().from(testimonials).where(eq(testimonials.campaignId, campaignId));
+  }
+
+  async getTestimonialsByBusiness(businessId: string): Promise<Testimonial[]> {
+    return await this.db.select()
+      .from(testimonials)
+      .innerJoin(campaigns, eq(testimonials.campaignId, campaigns.id))
+      .where(eq(campaigns.businessId, businessId))
+      .then(results => results.map(row => row.testimonials));
+  }
+
+  async createTestimonial(insertTestimonial: InsertTestimonial): Promise<Testimonial> {
+    const result = await this.db.insert(testimonials).values(insertTestimonial).returning();
+    
+    // Update campaign response count
+    const campaign = await this.getCampaign(insertTestimonial.campaignId);
+    if (campaign) {
+      await this.db.update(campaigns)
+        .set({ responseCount: campaign.responseCount + 1 })
+        .where(eq(campaigns.id, insertTestimonial.campaignId));
+    }
+    
+    return result[0];
+  }
+
+  // Thank You Video methods
+  async getThankYouVideo(id: string): Promise<ThankYouVideo | undefined> {
+    const result = await this.db.select().from(thankYouVideos).where(eq(thankYouVideos.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getThankYouVideosByBusiness(businessId: string): Promise<ThankYouVideo[]> {
+    return await this.db.select().from(thankYouVideos).where(eq(thankYouVideos.businessId, businessId));
+  }
+
+  async createThankYouVideo(insertVideo: InsertThankYouVideo): Promise<ThankYouVideo> {
+    const result = await this.db.insert(thankYouVideos).values(insertVideo).returning();
+    return result[0];
+  }
+
+  async deleteThankYouVideo(id: string): Promise<boolean> {
+    const result = await this.db.delete(thankYouVideos).where(eq(thankYouVideos.id, id));
+    return result.rowCount > 0;
+  }
 }
 
 export class MemStorage implements IStorage {
@@ -131,6 +239,9 @@ export class MemStorage implements IStorage {
       ...insertTestimonial,
       id,
       customerEmail: insertTestimonial.customerEmail ?? null,
+      videoUrl: insertTestimonial.videoUrl ?? null,
+      testimonialText: insertTestimonial.testimonialText ?? null,
+      rating: insertTestimonial.rating ?? null,
       transcript: insertTestimonial.transcript ?? null,
       duration: insertTestimonial.duration ?? null,
       fileSize: insertTestimonial.fileSize ?? null,

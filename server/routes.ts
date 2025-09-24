@@ -175,6 +175,70 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Text testimonial endpoint
+  app.post('/api/testimonials/text', async (req, res) => {
+    try {
+      const testimonialData = {
+        campaignId: req.body.campaignId,
+        customerName: req.body.customerName,
+        customerEmail: req.body.customerEmail,
+        type: 'text',
+        testimonialText: req.body.testimonialText,
+        rating: parseInt(req.body.rating),
+        videoUrl: null,
+        transcript: null,
+        duration: null,
+        fileSize: null,
+      };
+
+      const validatedData = insertTestimonialSchema.parse(testimonialData);
+      const testimonial = await storage.createTestimonial(validatedData);
+
+      // Get campaign and business info for notification
+      const campaign = await storage.getCampaign(testimonialData.campaignId);
+      if (campaign) {
+        const business = await storage.getBusiness(campaign.businessId);
+        if (business) {
+          // Send notification email for text testimonial
+          await sendTestimonialNotification(
+            business.email,
+            campaign.name,
+            testimonialData.customerName,
+            testimonial.id
+          );
+        }
+
+        // Trigger webhook if configured
+        if (campaign.webhookUrl || business?.webhookUrl) {
+          const webhookUrl = campaign.webhookUrl || business?.webhookUrl;
+          try {
+            await fetch(webhookUrl!, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                event: 'testimonial_received',
+                type: 'text',
+                testimonialId: testimonial.id,
+                campaignId: campaign.id,
+                customerName: testimonialData.customerName,
+                customerEmail: testimonialData.customerEmail,
+                rating: testimonialData.rating,
+                testimonialText: testimonialData.testimonialText,
+                timestamp: testimonial.createdAt,
+              }),
+            });
+          } catch (webhookError) {
+            console.error('Webhook delivery failed:', webhookError);
+          }
+        }
+      }
+
+      res.json(testimonial);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
   app.get('/api/campaigns/:campaignId/testimonials', async (req, res) => {
     try {
       const testimonials = await storage.getTestimonialsByCampaign(req.params.campaignId);
