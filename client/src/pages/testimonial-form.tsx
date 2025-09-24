@@ -14,7 +14,7 @@ import type { Campaign } from "@shared/schema";
 
 export default function TestimonialForm() {
   const [match, params] = useRoute("/testimonial/:campaignId");
-  const [step, setStep] = useState<"welcome" | "choice" | "video-intro" | "video-recording" | "video-details" | "text-intro" | "text-form" | "contact-collection" | "uploading" | "consent" | "thank-you" | "google-prompt">("welcome");
+  const [step, setStep] = useState<"welcome" | "choice" | "video-intro" | "video-recording" | "video-rating" | "text-intro" | "text-form" | "contact-collection" | "uploading" | "consent" | "thank-you" | "google-prompt">("welcome");
   const [videoBlob, setVideoBlob] = useState<Blob | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -39,12 +39,8 @@ export default function TestimonialForm() {
       if (campaign) {
         queryClient.invalidateQueries({ queryKey: ['/api/campaigns', params?.campaignId] });
       }
-      // Use the submitted variables rating instead of potentially stale state
-      if (variables.rating >= 4) {
-        setStep("google-prompt");
-      } else {
-        setStep("thank-you");
-      }
+      // Route to consent step first 
+      setStep("consent");
     }
   });
 
@@ -90,48 +86,63 @@ export default function TestimonialForm() {
 
   const handleVideoRecorded = (blob: Blob) => {
     setVideoBlob(blob);
-    setStep("video-details");
+    setStep("video-rating");
   };
 
-  const handleVideoSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!videoBlob || !customerName) return;
-
-    setStep("uploading");
-    
-    const formData = new FormData();
-    formData.append('video', videoBlob, 'testimonial.webm');
-    formData.append('campaignId', params!.campaignId);
-    formData.append('customerName', customerName);
-    formData.append('customerEmail', customerEmail);
-
-    try {
-      const response = await fetch('/api/testimonials', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error('Upload failed');
-      }
-
-      setStep("thank-you");
-    } catch (error) {
-      console.error('Upload error:', error);
-      setStep("video-details");
-    }
-  };
 
   const handleTextSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName || !testimonialText || rating === 0) return;
+    if (!testimonialText || rating === 0) return;
+    
+    setStep("contact-collection");
+  };
+  
+  const handleVideoRatingSubmit = () => {
+    if (rating === 0) return;
+    setStep("contact-collection");
+  };
+  
+  const handleContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerName) return;
 
-    textTestimonialMutation.mutate({
-      customerName,
-      customerEmail,
-      testimonialText,
-      rating
-    });
+    if (videoBlob) {
+      // Handle video testimonial submission
+      setStep("uploading");
+      
+      const formData = new FormData();
+      formData.append('video', videoBlob, 'testimonial.webm');
+      formData.append('campaignId', params!.campaignId);
+      formData.append('customerName', customerName);
+      formData.append('customerEmail', customerEmail);
+      formData.append('rating', String(rating));
+
+      try {
+        const response = await fetch('/api/testimonials', {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (!response.ok) {
+          throw new Error('Upload failed');
+        }
+
+        setStep("consent");
+      } catch (error) {
+        console.error('Upload error:', error);
+        // Show user-friendly error message (you'd typically use a toast here)
+        alert('Sorry, there was a problem uploading your video. Please try again.');
+        setStep("contact-collection");
+      }
+    } else {
+      // Handle text testimonial submission
+      textTestimonialMutation.mutate({
+        customerName,
+        customerEmail,
+        testimonialText,
+        rating
+      });
+    }
   };
 
   const StarRating = ({ rating, onRatingChange }: { rating: number; onRatingChange: (rating: number) => void }) => {
@@ -324,6 +335,61 @@ export default function TestimonialForm() {
               onCancel={() => setStep("choice")}
             />
           )}
+          
+          {/* Video Rating Step */}
+          {step === "video-rating" && (
+            <div className="space-y-6">
+              {/* Conversational intro */}
+              <div className="text-center space-y-3 mb-8">
+                <div className="h-12 w-12 bg-yellow-100 rounded-full flex items-center justify-center mx-auto">
+                  <Star className="h-6 w-6 text-yellow-600" />
+                </div>
+                <h3 className="text-xl font-semibold text-gray-800 dark:text-gray-200">
+                  Perfect! How would you rate your experience?
+                </h3>
+                <p className="text-gray-600 dark:text-gray-400 text-sm">
+                  Your rating helps us know how we're doing
+                </p>
+              </div>
+              
+              {/* Rating selection */}
+              <div className="text-center space-y-6">
+                <div className="flex justify-center">
+                  <StarRating rating={rating} onRatingChange={setRating} />
+                </div>
+                
+                {rating > 0 && (
+                  <div className="text-center">
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                      {rating >= 4 ? "Amazing! Thank you so much! ⭐" : "Thanks for the feedback!"}
+                    </p>
+                  </div>
+                )}
+              </div>
+              
+              {/* Mobile-friendly buttons */}
+              <div className="space-y-3 pt-4">
+                <Button 
+                  onClick={handleVideoRatingSubmit}
+                  className="w-full h-14 bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold rounded-xl shadow-lg"
+                  disabled={rating === 0}
+                  data-testid="button-submit-video-rating"
+                >
+                  Continue
+                </Button>
+                
+                <Button 
+                  type="button" 
+                  variant="ghost" 
+                  onClick={() => setStep("video-recording")}
+                  className="w-full h-12 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl"
+                  data-testid="button-back-to-video"
+                >
+                  Re-record Video
+                </Button>
+              </div>
+            </div>
+          )}
 
           {step === "text-form" && (
             <div className="space-y-6">
@@ -353,33 +419,6 @@ export default function TestimonialForm() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <Label htmlFor="customerName" className="text-base font-medium text-gray-700 dark:text-gray-300">Your Name *</Label>
-                    <Input
-                      id="customerName"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Enter your name"
-                      className="mt-2 rounded-lg"
-                      required
-                      data-testid="input-customer-name"
-                    />
-                  </div>
-                  
-                  <div>
-                    <Label htmlFor="customerEmail" className="text-base font-medium text-gray-700 dark:text-gray-300">Email (Optional)</Label>
-                    <Input
-                      id="customerEmail"
-                      type="email"
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="Enter your email"
-                      className="mt-2 rounded-lg"
-                      data-testid="input-customer-email"
-                    />
-                  </div>
-                </div>
                 
                 <div className="flex space-x-4 pt-4">
                   <Button 
@@ -394,7 +433,7 @@ export default function TestimonialForm() {
                   <Button 
                     type="submit" 
                     className="flex-1 h-12 bg-blue-600 hover:bg-blue-700 rounded-lg"
-                    disabled={!customerName || !testimonialText || rating === 0 || textTestimonialMutation.isPending}
+                    disabled={!testimonialText || rating === 0}
                     data-testid="button-submit-testimonial"
                   >
                     {textTestimonialMutation.isPending ? 'Submitting...' : 'Submit Testimonial'}
@@ -404,59 +443,6 @@ export default function TestimonialForm() {
             </div>
           )}
 
-          {step === "video-details" && (
-            <div>
-              <h3 className="text-xl font-semibold text-gray-800 dark:text-gray-200 mb-6 text-center">
-                Almost done! Please provide your details
-              </h3>
-              <form onSubmit={handleVideoSubmit} className="space-y-4">
-                <div>
-                  <Label htmlFor="customerName" className="text-base font-medium text-gray-700 dark:text-gray-300">Your Name *</Label>
-                  <Input
-                    id="customerName"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Enter your name"
-                    className="mt-2 rounded-lg"
-                    required
-                    data-testid="input-customer-name"
-                  />
-                </div>
-                
-                <div>
-                  <Label htmlFor="customerEmail" className="text-base font-medium text-gray-700 dark:text-gray-300">Email (Optional)</Label>
-                  <Input
-                    id="customerEmail"
-                    type="email"
-                    value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
-                    placeholder="Enter your email"
-                    className="mt-2 rounded-lg"
-                    data-testid="input-customer-email"
-                  />
-                </div>
-                
-                <div className="flex space-x-4 pt-4">
-                  <Button 
-                    type="button" 
-                    variant="outline" 
-                    onClick={() => setStep("video-recording")}
-                    className="flex-1 h-12 rounded-lg"
-                    data-testid="button-re-record"
-                  >
-                    Re-record
-                  </Button>
-                  <Button 
-                    type="submit" 
-                    className="flex-1 h-12 bg-blue-600 hover:bg-blue-700 rounded-lg"
-                    data-testid="button-submit-video"
-                  >
-                    Submit Video
-                  </Button>
-                </div>
-              </form>
-            </div>
-          )}
 
           {step === "google-prompt" && (
             <div className="text-center space-y-6">
@@ -494,6 +480,145 @@ export default function TestimonialForm() {
                 >
                   Skip for now
                 </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Contact Collection Step */}
+          {step === "contact-collection" && (
+            <div className="space-y-6">
+              {/* Conversational intro */}
+              <div className="text-center space-y-3 mb-8">
+                <div className="h-12 w-12 bg-blue-100 rounded-full flex items-center justify-center mx-auto">
+                  <Edit3 className="h-6 w-6 text-blue-600" />
+                </div>
+                <h3 className="text-xl font-semibold text-gray-800 dark:text-gray-200">
+                  Great! One last thing...
+                </h3>
+                <p className="text-gray-600 dark:text-gray-400 text-sm">
+                  Help us know who this wonderful testimonial is from
+                </p>
+              </div>
+              
+              {/* Contact form */}
+              <form onSubmit={handleContactSubmit} className="space-y-6">
+                <div className="space-y-1">
+                  <Label htmlFor="customerName" className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    What's your name? *
+                  </Label>
+                  <Input
+                    id="customerName"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="Enter your full name"
+                    className="h-12 rounded-xl border-2 text-base"
+                    required
+                    autoFocus
+                    data-testid="input-customer-name-contact"
+                  />
+                </div>
+                
+                <div className="space-y-1">
+                  <Label htmlFor="customerEmail" className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    Your email (optional)
+                  </Label>
+                  <Input
+                    id="customerEmail"
+                    type="email"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="your@email.com"
+                    className="h-12 rounded-xl border-2 text-base"
+                    data-testid="input-customer-email-contact"
+                  />
+                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    We'll only use this to follow up if needed
+                  </p>
+                </div>
+                
+                {/* Mobile-friendly buttons */}
+                <div className="space-y-3 pt-4">
+                  <Button 
+                    type="submit" 
+                    className="w-full h-14 bg-blue-600 hover:bg-blue-700 text-white text-lg font-semibold rounded-xl shadow-lg"
+                    disabled={!customerName}
+                    data-testid="button-submit-contact"
+                  >
+                    Continue
+                  </Button>
+                  
+                  <Button 
+                    type="button" 
+                    variant="ghost" 
+                    onClick={() => {
+                      if (videoBlob) {
+                        setStep("video-recording");
+                      } else {
+                        setStep("text-form");
+                      }
+                    }}
+                    className="w-full h-12 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl"
+                    data-testid="button-back-contact"
+                  >
+                    Go Back
+                  </Button>
+                </div>
+              </form>
+            </div>
+          )}
+          
+          {/* Consent Step */}
+          {step === "consent" && (
+            <div className="space-y-6">
+              {/* Success icon and message */}
+              <div className="text-center space-y-3 mb-8">
+                <div className="h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
+                  <CheckCircle className="h-8 w-8 text-green-600" />
+                </div>
+                <h3 className="text-2xl font-semibold text-gray-800 dark:text-gray-200">
+                  Thank you {customerName}!
+                </h3>
+                <p className="text-gray-600 dark:text-gray-400">
+                  Your testimonial has been received. We'd love to share it with others!
+                </p>
+              </div>
+              
+              {/* Consent options */}
+              <div className="space-y-4">
+                <div className="bg-blue-50 dark:bg-blue-950 p-4 rounded-xl border border-blue-200 dark:border-blue-800">
+                  <h4 className="font-medium text-gray-800 dark:text-gray-200 mb-2">
+                    Permission to share
+                  </h4>
+                  <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                    Can we feature your testimonial on our website and marketing materials?
+                  </p>
+                  
+                  <div className="space-y-3">
+                    <Button 
+                      onClick={() => {
+                        // For high ratings, ask about Google review
+                        if (rating >= 4) {
+                          setStep("google-prompt");
+                        } else {
+                          setStep("thank-you");
+                        }
+                      }}
+                      className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-xl"
+                      data-testid="button-allow-sharing"
+                    >
+                      Yes, you can share it!
+                    </Button>
+                    
+                    <Button 
+                      variant="outline"
+                      onClick={() => setStep("thank-you")}
+                      className="w-full h-12 border-2 border-gray-200 hover:border-gray-300 rounded-xl"
+                      data-testid="button-no-sharing"
+                    >
+                      Keep it private for now
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
