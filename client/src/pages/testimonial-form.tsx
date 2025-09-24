@@ -14,7 +14,7 @@ import type { Campaign } from "@shared/schema";
 
 export default function TestimonialForm() {
   const [match, params] = useRoute("/testimonial/:campaignId");
-  const [step, setStep] = useState<"choice" | "video-recording" | "video-details" | "text-form" | "uploading" | "success" | "google-prompt">("choice");
+  const [step, setStep] = useState<"welcome" | "choice" | "video-intro" | "video-recording" | "video-details" | "text-intro" | "text-form" | "contact-collection" | "uploading" | "consent" | "thank-you" | "google-prompt">("welcome");
   const [videoBlob, setVideoBlob] = useState<Blob | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
@@ -43,7 +43,7 @@ export default function TestimonialForm() {
       if (variables.rating >= 4) {
         setStep("google-prompt");
       } else {
-        setStep("success");
+        setStep("thank-you");
       }
     }
   });
@@ -115,7 +115,7 @@ export default function TestimonialForm() {
         throw new Error('Upload failed');
       }
 
-      setStep("success");
+      setStep("thank-you");
     } catch (error) {
       console.error('Upload error:', error);
       setStep("video-details");
@@ -155,58 +155,168 @@ export default function TestimonialForm() {
   };
 
   return (
-    <div className="min-h-screen bg-white dark:bg-black flex items-center justify-center p-4">
-      <Card className="w-full max-w-2xl border-0 shadow-none">
-        <CardContent className="p-8">
-          {step === "choice" && (
-            <div className="text-center space-y-12">
-              {/* Background Video (if available) */}
-              {activeCampaign.backgroundVideoUrl && (
-                <div className="mb-8">
-                  <video 
-                    className="w-full max-w-md mx-auto rounded-lg shadow-lg" 
-                    controls 
-                    autoPlay 
-                    muted
-                    data-testid="background-video"
-                  >
-                    <source src={activeCampaign.backgroundVideoUrl} type="video/mp4" />
-                    Your browser does not support the video tag.
-                  </video>
-                </div>
-              )}
-              
-              {/* Company Logo/Branding */}
-              <div className="text-center">
-                <div className="h-20 w-20 bg-blue-600 rounded-lg flex items-center justify-center mx-auto mb-4">
+    <div className="min-h-screen bg-white dark:bg-black">
+      {/* Mobile-First Conversational Interface */}
+      <div className="max-w-sm mx-auto px-4 py-6 sm:max-w-md">
+        
+        {/* Welcome Step */}
+        {step === "welcome" && (
+          <div className="text-center space-y-8">
+            {/* Welcome Video Intro */}
+            {activeCampaign.backgroundVideoUrl ? (
+              <div className="relative">
+                <video 
+                  className="w-full aspect-video rounded-2xl shadow-lg" 
+                  controls 
+                  autoPlay 
+                  muted
+                  playsInline
+                  data-testid="welcome-video"
+                >
+                  <source src={activeCampaign.backgroundVideoUrl} type="video/mp4" />
+                  Your browser does not support the video tag.
+                </video>
+              </div>
+            ) : (
+              /* Fallback Welcome Message */
+              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-2xl p-8">
+                <div className="h-16 w-16 bg-blue-600 rounded-full flex items-center justify-center mx-auto mb-4">
                   <span className="text-white font-bold text-xl">T</span>
                 </div>
-                <h1 className="text-xl font-medium text-gray-800 dark:text-gray-200">{activeCampaign.name}</h1>
+                <h1 className="text-2xl font-semibold text-gray-900 dark:text-white mb-3">
+                  {activeCampaign.name}
+                </h1>
+                <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+                  Hi there! Thanks for being an amazing customer. We'd love to hear about your experience with us.
+                </p>
               </div>
+            )}
+            
+            {/* Continue Button */}
+            <Button 
+              onClick={() => setStep("choice")} 
+              className="w-full h-14 text-lg font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-2xl shadow-lg"
+              data-testid="button-continue-welcome"
+            >
+              Get Started ✨
+            </Button>
+          </div>
+        )}
 
-              {/* Choice Buttons */}
-              <div className="space-y-4">
-                <Button 
-                  onClick={() => setStep("video-recording")} 
-                  className="w-full h-16 text-lg font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-lg transition-all duration-200"
-                  data-testid="button-record-video"
-                >
-                  <Video className="h-6 w-6 mr-3" />
-                  I'll send a video
-                </Button>
-                
-                <Button 
-                  onClick={() => setStep("text-form")} 
-                  variant="outline"
-                  className="w-full h-16 text-lg font-medium border-2 border-gray-200 hover:border-gray-300 text-gray-700 dark:text-gray-300 rounded-xl shadow-lg transition-all duration-200"
-                  data-testid="button-write-testimonial"
-                >
-                  <Edit3 className="h-6 w-6 mr-3" />
-                  I'd like to write something
-                </Button>
-              </div>
+        {/* Choice Step */}
+        {step === "choice" && (
+          <div className="text-center space-y-8">
+            <div>
+              <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-3">
+                How would you like to share your experience?
+              </h2>
+              <p className="text-gray-600 dark:text-gray-300">
+                Choose the option that works best for you
+              </p>
             </div>
-          )}
+            
+            {/* Choice Buttons - Mobile Optimized */}
+            <div className="space-y-4">
+              <Button 
+                onClick={() => setStep("video-intro")} 
+                className="w-full h-16 text-lg font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-2xl shadow-lg transition-all duration-200"
+                data-testid="button-record-video"
+              >
+                <Video className="h-6 w-6 mr-3" />
+                📹 Record a video
+              </Button>
+              
+              <Button 
+                onClick={() => setStep("text-intro")} 
+                variant="outline"
+                className="w-full h-16 text-lg font-medium border-2 border-gray-200 hover:border-gray-300 text-gray-700 dark:text-gray-300 rounded-2xl shadow-lg transition-all duration-200"
+                data-testid="button-write-testimonial"
+              >
+                <Edit3 className="h-6 w-6 mr-3" />
+                ✍️ Write a review
+              </Button>
+            </div>
+            
+            {/* Back Button */}
+            <button 
+              onClick={() => setStep("welcome")} 
+              className="text-gray-500 hover:text-gray-700 text-sm"
+              data-testid="button-back-to-welcome"
+            >
+              ← Back
+            </button>
+          </div>
+        )}
+
+        {/* Video Introduction Step */}
+        {step === "video-intro" && (
+          <div className="text-center space-y-8">
+            <div className="bg-gradient-to-r from-red-50 to-pink-50 dark:from-red-900/20 dark:to-pink-900/20 rounded-2xl p-8">
+              <div className="h-16 w-16 bg-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Video className="h-8 w-8 text-white" />
+              </div>
+              <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-3">
+                Ready to record your video?
+              </h2>
+              <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+                Share your experience in your own words. Keep it natural and speak from the heart - there's no script needed!
+              </p>
+            </div>
+            
+            <div className="space-y-4">
+              <Button 
+                onClick={() => setStep("video-recording")} 
+                className="w-full h-14 text-lg font-medium bg-red-500 hover:bg-red-600 text-white rounded-2xl shadow-lg"
+                data-testid="button-start-recording"
+              >
+                🎬 Start Recording
+              </Button>
+              
+              <button 
+                onClick={() => setStep("choice")} 
+                className="text-gray-500 hover:text-gray-700 text-sm"
+                data-testid="button-back-to-choice"
+              >
+                ← Choose a different option
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Text Introduction Step */}
+        {step === "text-intro" && (
+          <div className="text-center space-y-8">
+            <div className="bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 rounded-2xl p-8">
+              <div className="h-16 w-16 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Edit3 className="h-8 w-8 text-white" />
+              </div>
+              <h2 className="text-xl font-semibold text-gray-900 dark:text-white mb-3">
+                Share your thoughts
+              </h2>
+              <p className="text-gray-600 dark:text-gray-300 leading-relaxed">
+                Tell us about your experience and rate your satisfaction. Your feedback helps us improve!
+              </p>
+            </div>
+            
+            <div className="space-y-4">
+              <Button 
+                onClick={() => setStep("text-form")} 
+                className="w-full h-14 text-lg font-medium bg-green-500 hover:bg-green-600 text-white rounded-2xl shadow-lg"
+                data-testid="button-start-writing"
+              >
+                ✍️ Start Writing
+              </Button>
+              
+              <button 
+                onClick={() => setStep("choice")} 
+                className="text-gray-500 hover:text-gray-700 text-sm"
+                data-testid="button-back-to-choice-from-text"
+              >
+                ← Choose a different option
+              </button>
+            </div>
+          </div>
+        )}
 
           {step === "video-recording" && (
             <VideoRecorder 
@@ -367,7 +477,7 @@ export default function TestimonialForm() {
                     const reviewUrl = activeCampaign.googleReviewUrl || 
                       'https://www.google.com/search?q=' + encodeURIComponent(activeCampaign.name + ' reviews');
                     window.open(reviewUrl, '_blank');
-                    setStep("success");
+                    setStep("thank-you");
                   }}
                   className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
                   data-testid="button-google-review"
@@ -378,7 +488,7 @@ export default function TestimonialForm() {
                 
                 <Button 
                   variant="outline"
-                  onClick={() => setStep("success")}
+                  onClick={() => setStep("thank-you")}
                   className="w-full h-12 border-2 border-gray-200 hover:border-gray-300 rounded-lg"
                   data-testid="button-skip-google"
                 >
@@ -395,7 +505,7 @@ export default function TestimonialForm() {
             />
           )}
 
-          {step === "success" && (
+          {step === "thank-you" && (
             <div className="text-center space-y-6">
               <div className="h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
                 <CheckCircle className="h-8 w-8 text-green-600" />
@@ -415,8 +525,7 @@ export default function TestimonialForm() {
               </Button>
             </div>
           )}
-        </CardContent>
-      </Card>
+      </div>
     </div>
   );
 }
