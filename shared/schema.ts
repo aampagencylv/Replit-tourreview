@@ -9,7 +9,9 @@ export const businesses = pgTable("businesses", {
   email: text("email").notNull(),
   serviceTypes: text("service_types").array().default([]), // Business-defined service types
   webhookUrl: text("webhook_url"), // For Zapier integration
-  googleReviewUrl: text("google_review_url"), // Global Google review link
+  googleReviewUrl: text("google_review_url"), // Google Business Profile review link
+  tripadvisorReviewUrl: text("tripadvisor_review_url"), // TripAdvisor review link
+  ratingThreshold: integer("rating_threshold").default(4).notNull(), // Minimum rating for public review prompt
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

@@ -6,25 +6,32 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Video, CheckCircle, Upload, Star, ExternalLink, Edit3 } from "lucide-react";
+import { Video, CheckCircle, Upload, Star, ExternalLink, Edit3, MessageSquare } from "lucide-react";
 import VideoRecorder from "@/components/video-recorder";
 import UploadProgress from "@/components/upload-progress";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Campaign } from "@shared/schema";
+import type { Campaign, Business } from "@shared/schema";
 
 export default function TestimonialForm() {
   const [match, params] = useRoute("/testimonial/:campaignId");
-  const [step, setStep] = useState<"welcome" | "choice" | "video-intro" | "video-recording" | "video-rating" | "text-intro" | "text-form" | "contact-collection" | "uploading" | "consent" | "thank-you" | "google-prompt">("welcome");
+  const [step, setStep] = useState<"welcome" | "choice" | "video-intro" | "video-recording" | "video-rating" | "text-intro" | "text-form" | "contact-collection" | "uploading" | "consent" | "thank-you" | "feedback-form" | "review-platforms">("welcome");
   const [videoBlob, setVideoBlob] = useState<Blob | null>(null);
   const [customerName, setCustomerName] = useState("");
   const [customerEmail, setCustomerEmail] = useState("");
   const [testimonialText, setTestimonialText] = useState("");
   const [rating, setRating] = useState<number>(0);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [feedbackText, setFeedbackText] = useState("");
 
-  const { data: campaign, isLoading } = useQuery<Campaign>({
+  const { data: campaign, isLoading: campaignLoading } = useQuery<Campaign>({
     queryKey: ['/api/campaigns', params?.campaignId],
     enabled: !!params?.campaignId,
+  });
+
+  // Fetch business data for Google review URL
+  const { data: business, isLoading: businessLoading } = useQuery<Business>({
+    queryKey: ['/api/businesses', campaign?.businessId],
+    enabled: !!campaign?.businessId,
   });
 
   const textTestimonialMutation = useMutation({
@@ -50,10 +57,9 @@ export default function TestimonialForm() {
     businessId: 'demo-business',
     name: 'Test Campaign',
     description: 'Demo testimonial collection',
-    questions: ['How was your experience?', 'Would you recommend us?'],
-    webhookUrl: null,
-    googleReviewUrl: null,
-    backgroundVideoUrl: null,
+    serviceType: 'Test Service',
+    requestVideoUrl: '/uploads/demo-video.mp4',
+    logoUrl: null,
     isActive: true,
     thankYouVideoUrl: null,
     responseCount: 0,
@@ -61,6 +67,20 @@ export default function TestimonialForm() {
   };
 
   const activeCampaign = campaign || fallbackCampaign;
+
+  // Helper function to decide next step after testimonial submission
+  const decidePostSubmitStep = (userRating: number, businessData?: Business | null) => {
+    const threshold = businessData?.ratingThreshold || 4;
+    
+    // Low ratings (1-3 stars): collect improvement feedback
+    if (userRating < threshold) {
+      return "feedback-form";
+    }
+    
+    // High ratings (4-5 stars): prompt for public reviews if platforms configured
+    const hasReviewPlatforms = !!(businessData?.googleReviewUrl || businessData?.tripadvisorReviewUrl);
+    return hasReviewPlatforms ? "review-platforms" : "thank-you";
+  };
 
   if (!match || !params?.campaignId) {
     return <div className="min-h-screen bg-background flex items-center justify-center">
@@ -72,7 +92,7 @@ export default function TestimonialForm() {
     </div>;
   }
 
-  if (isLoading) {
+  if (campaignLoading) {
     return <div className="min-h-screen bg-background flex items-center justify-center">
       <Card className="w-full max-w-md">
         <CardContent className="p-6 text-center">
@@ -444,41 +464,115 @@ export default function TestimonialForm() {
           )}
 
 
-          {step === "google-prompt" && (
-            <div className="text-center space-y-6">
-              <div className="h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
-                <CheckCircle className="h-8 w-8 text-green-600" />
-              </div>
-              <div>
-                <h3 className="text-2xl font-semibold text-gray-800 dark:text-gray-200 mb-2">Thank you for the great review!</h3>
-                <p className="text-gray-600 dark:text-gray-400 mb-6">
-                  Since you had such a positive experience, would you mind sharing a quick review on Google? It really helps us reach more customers like you.
+          {step === "feedback-form" && (
+            <div className="space-y-6">
+              <div className="text-center space-y-3 mb-8">
+                <div className="h-16 w-16 bg-orange-100 rounded-full flex items-center justify-center mx-auto">
+                  <MessageSquare className="h-8 w-8 text-orange-600" />
+                </div>
+                <h3 className="text-2xl font-semibold text-gray-800 dark:text-gray-200">
+                  Help us improve
+                </h3>
+                <p className="text-gray-600 dark:text-gray-400">
+                  We're sorry your experience wasn't perfect. Your feedback helps us get better.
                 </p>
               </div>
               
               <div className="space-y-4">
-                <Button 
-                  onClick={() => {
-                    // Open Google reviews using configured URL or fallback to search
-                    const reviewUrl = activeCampaign.googleReviewUrl || 
-                      'https://www.google.com/search?q=' + encodeURIComponent(activeCampaign.name + ' reviews');
-                    window.open(reviewUrl, '_blank');
-                    setStep("thank-you");
-                  }}
-                  className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-lg"
-                  data-testid="button-google-review"
-                >
-                  <ExternalLink className="h-5 w-5 mr-2" />
-                  Leave a Google Review
-                </Button>
+                <Label htmlFor="feedback">What could we have done better?</Label>
+                <Textarea
+                  id="feedback"
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  placeholder="Please share what went wrong and how we could improve..."
+                  className="min-h-32"
+                  data-testid="textarea-feedback"
+                />
+                
+                <div className="space-y-3 pt-4">
+                  <Button 
+                    onClick={() => {
+                      // Here we could save the feedback to the database
+                      // For now, just proceed to thank you
+                      setStep("thank-you");
+                    }}
+                    className="w-full h-12 bg-orange-600 hover:bg-orange-700 text-white rounded-xl"
+                    data-testid="button-submit-feedback"
+                  >
+                    Submit Feedback
+                  </Button>
+                  
+                  <Button 
+                    variant="outline"
+                    onClick={() => setStep("thank-you")}
+                    className="w-full h-12 border-2 border-gray-200 hover:border-gray-300 rounded-xl"
+                    data-testid="button-skip-feedback"
+                  >
+                    Skip for now
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {step === "review-platforms" && (
+            <div className="space-y-6">
+              <div className="text-center space-y-3 mb-8">
+                <div className="h-16 w-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
+                  <CheckCircle className="h-8 w-8 text-green-600" />
+                </div>
+                <h3 className="text-2xl font-semibold text-gray-800 dark:text-gray-200">
+                  Thank you for the great review!
+                </h3>
+                <p className="text-gray-600 dark:text-gray-400">
+                  Since you had such a positive experience, would you mind sharing a quick review? It really helps us reach more customers like you.
+                </p>
+              </div>
+              
+              <div className="space-y-4">
+                {business?.googleReviewUrl && (
+                  <Button 
+                    onClick={() => {
+                      window.open(business.googleReviewUrl, '_blank');
+                      setStep("thank-you");
+                    }}
+                    disabled={businessLoading}
+                    className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex items-center justify-center space-x-3 disabled:opacity-50"
+                    data-testid="button-google-review"
+                  >
+                    <div className="w-6 h-6 bg-white rounded flex items-center justify-center">
+                      <span className="text-blue-600 font-bold text-sm">G</span>
+                    </div>
+                    <span>Leave a Google Review</span>
+                    <ExternalLink className="h-4 w-4" />
+                  </Button>
+                )}
+                
+                {business?.tripadvisorReviewUrl && (
+                  <Button 
+                    onClick={() => {
+                      window.open(business.tripadvisorReviewUrl, '_blank');
+                      setStep("thank-you");
+                    }}
+                    disabled={businessLoading}
+                    className="w-full h-12 bg-green-600 hover:bg-green-700 text-white rounded-xl flex items-center justify-center space-x-3 disabled:opacity-50"
+                    data-testid="button-tripadvisor-review"
+                  >
+                    <div className="w-6 h-6 bg-white rounded flex items-center justify-center">
+                      <span className="text-green-600 font-bold text-xs">TA</span>
+                    </div>
+                    <span>Leave a TripAdvisor Review</span>
+                    <ExternalLink className="h-4 w-4" />
+                  </Button>
+                )}
                 
                 <Button 
                   variant="outline"
                   onClick={() => setStep("thank-you")}
-                  className="w-full h-12 border-2 border-gray-200 hover:border-gray-300 rounded-lg"
-                  data-testid="button-skip-google"
+                  className="w-full h-12 border-2 border-gray-200 hover:border-gray-300 rounded-xl"
+                  data-testid="button-skip-reviews"
                 >
-                  Skip for now
+                  Maybe later
                 </Button>
               </div>
             </div>
@@ -596,12 +690,9 @@ export default function TestimonialForm() {
                   <div className="space-y-3">
                     <Button 
                       onClick={() => {
-                        // For high ratings, ask about Google review
-                        if (rating >= 4) {
-                          setStep("google-prompt");
-                        } else {
-                          setStep("thank-you");
-                        }
+                        // Use business rating threshold to decide next step
+                        const nextStep = decidePostSubmitStep(rating, business);
+                        setStep(nextStep);
                       }}
                       className="w-full h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-xl"
                       data-testid="button-allow-sharing"
@@ -642,11 +733,20 @@ export default function TestimonialForm() {
                 </p>
               </div>
               <Button 
-                onClick={() => window.close()}
+                onClick={() => {
+                  // Try to close the window (works for popups)
+                  if (window.opener) {
+                    window.close();
+                  } else {
+                    // For direct links, show completion message
+                    const message = "Your testimonial has been submitted! You can now close this tab.";
+                    alert(message);
+                  }
+                }}
                 className="w-full h-12 bg-blue-600 hover:bg-blue-700 rounded-lg"
                 data-testid="button-close"
               >
-                Close
+                {window.opener ? 'Close' : 'Done - Close Tab'}
               </Button>
             </div>
           )}

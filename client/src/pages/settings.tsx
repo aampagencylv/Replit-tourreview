@@ -72,6 +72,14 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     updateBusinessMutation.mutate({ googleReviewUrl: googleReviewUrl || null });
   };
 
+  const handleUpdateRatingThreshold = (ratingThreshold: number) => {
+    updateBusinessMutation.mutate({ ratingThreshold: ratingThreshold || 4 });
+  };
+
+  const handleUpdateTripAdvisorUrl = (tripadvisorReviewUrl: string) => {
+    updateBusinessMutation.mutate({ tripadvisorReviewUrl: tripadvisorReviewUrl || null });
+  };
+
   if (isLoading) {
     return (
       <div className="p-6 space-y-6">
@@ -205,6 +213,37 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
             />
             <p className="text-xs text-muted-foreground">
               Direct customers to leave Google reviews after positive testimonials
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="tripadvisorReviewUrl">TripAdvisor Review URL</Label>
+            <Input
+              id="tripadvisorReviewUrl"
+              type="url"
+              defaultValue={business.tripadvisorReviewUrl || ''}
+              placeholder="https://www.tripadvisor.com/UserReviewEdit-g45963-d25183621-..."
+              onBlur={(e) => handleUpdateTripAdvisorUrl(e.target.value)}
+              data-testid="input-tripadvisor-review-url"
+            />
+            <p className="text-xs text-muted-foreground">
+              Direct customers to leave TripAdvisor reviews (great for hospitality and travel businesses)
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="ratingThreshold">Rating Threshold for Reviews</Label>
+            <Input
+              id="ratingThreshold"
+              type="number"
+              min="1"
+              max="5"
+              defaultValue={business.ratingThreshold || 4}
+              onBlur={(e) => handleUpdateRatingThreshold(parseInt(e.target.value) || 4)}
+              data-testid="input-rating-threshold"
+            />
+            <p className="text-xs text-muted-foreground">
+              Only customers who rate their experience at or above this threshold will be asked to leave public reviews (1-5 stars)
             </p>
           </div>
         </CardContent>
