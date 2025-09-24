@@ -219,15 +219,7 @@ export default function ContactsPage() {
                 </DialogDescription>
               </DialogHeader>
               <Form {...addContactForm}>
-                <form onSubmit={addContactForm.handleSubmit((data) => {
-                  // Transform date strings to Date objects for API
-                  const transformedData = {
-                    ...data,
-                    activityDate: data.activityDate ? new Date(data.activityDate) : undefined,
-                    purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined
-                  };
-                  addContactMutation.mutate(transformedData);
-                })} className="space-y-4">
+                <form onSubmit={addContactForm.handleSubmit((data) => addContactMutation.mutate(data))} className="space-y-4">
                   <FormField
                     control={addContactForm.control}
                     name="name"

@@ -123,6 +123,10 @@ export const insertContactSchema = createInsertSchema(contacts).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
+}).extend({
+  // Accept ISO date strings and transform to Date objects
+  activityDate: z.string().optional().transform((val) => val ? new Date(val) : undefined),
+  purchaseDate: z.string().optional().transform((val) => val ? new Date(val) : undefined),
 });
 
 export const insertTestimonialRequestSchema = createInsertSchema(testimonialRequests).omit({
