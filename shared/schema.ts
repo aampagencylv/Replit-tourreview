@@ -7,6 +7,7 @@ export const businesses = pgTable("businesses", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
   email: text("email").notNull(),
+  serviceTypes: text("service_types").array().default([]), // Business-defined service types
   webhookUrl: text("webhook_url"), // For Zapier integration
   googleReviewUrl: text("google_review_url"), // Global Google review link
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -17,11 +18,11 @@ export const campaigns = pgTable("campaigns", {
   businessId: varchar("business_id").references(() => businesses.id).notNull(),
   name: text("name").notNull(),
   description: text("description"),
-  serviceType: text("service_type").notNull(), // Website Design, SEO, Social Media, etc.
+  serviceType: text("service_type").notNull(), // Any service type - user-defined
   requestVideoUrl: text("request_video_url").notNull(), // Business owner's video request
+  logoUrl: text("logo_url"), // Business logo for video overlay
   isActive: boolean("is_active").default(true).notNull(),
   thankYouVideoUrl: text("thank_you_video_url"), // Post-submission thank you video
-  backgroundVideoUrl: text("background_video_url"), // Optional background/branding video
   responseCount: integer("response_count").default(0).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -54,10 +55,12 @@ export const thankYouVideos = pgTable("thank_you_videos", {
 export const contacts = pgTable("contacts", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  campaignId: varchar("campaign_id").references(() => campaigns.id), // Link contact to specific campaign
   name: text("name").notNull(),
   email: text("email"),
   phone: text("phone"),
-  product: text("product"), // Product booked/bought
+  product: text("product"), // Product booked/bought  
+  serviceType: text("service_type"), // Which service this contact received
   activityDate: timestamp("activity_date"), // Date of activity
   purchaseDate: timestamp("purchase_date"), // Date of purchase
   tags: text("tags").array().default([]),

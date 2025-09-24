@@ -18,9 +18,11 @@ import { z } from "zod";
 import { Plus, Upload, Send, Settings, Users, BarChart3, MessageSquare } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
-const businessId = "demo-business-123"; // Demo business ID
+interface ContactsPageProps {
+  businessId: string;
+}
 
-export default function ContactsPage() {
+export default function ContactsPage({ businessId }: ContactsPageProps) {
   const { toast } = useToast();
   const [selectedContacts, setSelectedContacts] = useState<string[]>([]);
   const [bulkImportText, setBulkImportText] = useState("");

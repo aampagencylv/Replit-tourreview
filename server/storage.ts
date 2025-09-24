@@ -18,6 +18,7 @@ export interface IStorage {
   getBusiness(id: string): Promise<Business | undefined>;
   getBusinessByEmail(email: string): Promise<Business | undefined>;
   createBusiness(business: InsertBusiness): Promise<Business>;
+  updateBusiness(id: string, updates: Partial<Business>): Promise<Business | undefined>;
   
   // Campaign methods
   getCampaign(id: string): Promise<Campaign | undefined>;
@@ -87,6 +88,11 @@ export class DatabaseStorage implements IStorage {
 
   async createBusiness(insertBusiness: InsertBusiness): Promise<Business> {
     const result = await this.db.insert(businesses).values(insertBusiness).returning();
+    return result[0];
+  }
+
+  async updateBusiness(id: string, updates: Partial<Business>): Promise<Business | undefined> {
+    const result = await this.db.update(businesses).set(updates).where(eq(businesses.id, id)).returning();
     return result[0];
   }
 
@@ -278,12 +284,22 @@ export class MemStorage implements IStorage {
     const business: Business = {
       ...insertBusiness,
       id,
+      serviceTypes: insertBusiness.serviceTypes ?? [],
       webhookUrl: insertBusiness.webhookUrl ?? null,
       googleReviewUrl: insertBusiness.googleReviewUrl ?? null,
       createdAt: new Date(),
     };
     this.businesses.set(id, business);
     return business;
+  }
+
+  async updateBusiness(id: string, updates: Partial<Business>): Promise<Business | undefined> {
+    const business = this.businesses.get(id);
+    if (!business) return undefined;
+    
+    const updatedBusiness = { ...business, ...updates };
+    this.businesses.set(id, updatedBusiness);
+    return updatedBusiness;
   }
 
   // Campaign methods
@@ -303,8 +319,8 @@ export class MemStorage implements IStorage {
       ...insertCampaign,
       id,
       description: insertCampaign.description ?? null,
+      logoUrl: insertCampaign.logoUrl ?? null,
       thankYouVideoUrl: insertCampaign.thankYouVideoUrl ?? null,
-      backgroundVideoUrl: insertCampaign.backgroundVideoUrl ?? null,
       isActive: insertCampaign.isActive ?? true,
       responseCount: 0,
       createdAt: new Date(),
@@ -413,9 +429,11 @@ export class MemStorage implements IStorage {
     const contact: Contact = {
       ...insertContact,
       id,
+      campaignId: insertContact.campaignId ?? null,
       email: insertContact.email ?? null,
       phone: insertContact.phone ?? null,
       product: insertContact.product ?? null,
+      serviceType: insertContact.serviceType ?? null,
       activityDate: insertContact.activityDate ?? null,
       purchaseDate: insertContact.purchaseDate ?? null,
       notes: insertContact.notes ?? null,

@@ -12,10 +12,11 @@ import EmbedCodeGenerator from "@/components/embed-code-generator";
 import { useToast } from "@/hooks/use-toast";
 import type { Campaign, Testimonial, ThankYouVideo } from "@shared/schema";
 
-// Demo business ID - in real app this would come from auth
-const DEMO_BUSINESS_ID = "demo-business-123";
+interface DashboardProps {
+  businessId: string;
+}
 
-export default function Dashboard() {
+export default function Dashboard({ businessId }: DashboardProps) {
   const { toast } = useToast();
   const [showCampaignForm, setShowCampaignForm] = useState(false);
   const [showVideoPlayer, setShowVideoPlayer] = useState(false);
@@ -24,12 +25,12 @@ export default function Dashboard() {
 
   // Fetch campaigns
   const { data: campaigns = [], isLoading: campaignsLoading } = useQuery<Campaign[]>({
-    queryKey: ['/api/businesses', DEMO_BUSINESS_ID, 'campaigns'],
+    queryKey: ['/api/businesses', businessId, 'campaigns'],
   });
 
   // Fetch testimonials
   const { data: testimonials = [], isLoading: testimonialsLoading } = useQuery<Testimonial[]>({
-    queryKey: ['/api/businesses', DEMO_BUSINESS_ID, 'testimonials'],
+    queryKey: ['/api/businesses', businessId, 'testimonials'],
   });
 
   // Calculate stats
@@ -72,7 +73,7 @@ export default function Dashboard() {
               <a href="/" className="text-foreground hover:text-primary transition-colors">Dashboard</a>
               <a href="/contacts" className="text-muted-foreground hover:text-primary transition-colors">Contacts</a>
               <a href="#" className="text-muted-foreground hover:text-primary transition-colors">Analytics</a>
-              <a href="#" className="text-muted-foreground hover:text-primary transition-colors">Settings</a>
+              <a href="/settings" className="text-muted-foreground hover:text-primary transition-colors">Settings</a>
             </nav>
 
             <div className="flex items-center space-x-4">
@@ -364,7 +365,7 @@ export default function Dashboard() {
       {/* Modals */}
       {showCampaignForm && (
         <CampaignForm 
-          businessId={DEMO_BUSINESS_ID}
+          businessId={businessId}
           onClose={() => setShowCampaignForm(false)}
         />
       )}
@@ -378,7 +379,7 @@ export default function Dashboard() {
 
       {showEmbedCode && (
         <EmbedCodeGenerator 
-          businessId={DEMO_BUSINESS_ID}
+          businessId={businessId}
           onClose={() => setShowEmbedCode(false)}
         />
       )}

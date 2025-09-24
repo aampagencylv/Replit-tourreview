@@ -5,7 +5,6 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { X, Video, Upload } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -24,7 +23,7 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
     description: "",
     serviceType: "",
     requestVideoUrl: "",
-    backgroundVideoUrl: "",
+    logoUrl: "",
   });
   const [showVideoRecorder, setShowVideoRecorder] = useState(false);
   const [isUploadingVideo, setIsUploadingVideo] = useState(false);
@@ -32,7 +31,6 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
   const handleVideoRecorded = async (blob: Blob) => {
     setIsUploadingVideo(true);
     try {
-      // Create campaign first
       if (!formData.serviceType) {
         toast({
           title: "Error",
@@ -43,45 +41,46 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
         return;
       }
 
-      // Create campaign without request video URL initially
-      const tempCampaignData = {
-        businessId,
-        name: formData.name,
-        description: formData.description || null,
-        serviceType: formData.serviceType,
-        requestVideoUrl: "temp", // Temporary value to satisfy schema
-        backgroundVideoUrl: formData.backgroundVideoUrl || null,
-        isActive: true,
-        thankYouVideoUrl: null,
-      };
-
-      const response = await apiRequest("POST", "/api/campaigns", tempCampaignData);
-      const newCampaign = await response.json();
-
-      // Upload video for the new campaign
+      // Upload video first to get the URL
       const formDataUpload = new FormData();
       formDataUpload.append('video', blob, 'request-video.webm');
 
-      const uploadResponse = await fetch(`/api/campaigns/${newCampaign.id}/request-video`, {
+      const uploadResponse = await fetch('/api/upload/video', {
         method: 'POST',
         body: formDataUpload,
       });
 
-      if (uploadResponse.ok) {
-        const uploadResult = await uploadResponse.json();
-        setFormData({ ...formData, requestVideoUrl: uploadResult.requestVideoUrl });
-        setShowVideoRecorder(false);
-        
-        toast({
-          title: "Campaign created!",
-          description: "Your testimonial campaign has been created with video successfully.",
-        });
-        
-        queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'campaigns'] });
-        onClose();
-      } else {
+      if (!uploadResponse.ok) {
         throw new Error('Failed to upload video');
       }
+
+      const uploadResult = await uploadResponse.json();
+      const requestVideoUrl = uploadResult.videoUrl;
+
+      // Now create campaign with the actual video URL
+      const campaignData = {
+        businessId,
+        name: formData.name,
+        description: formData.description || null,
+        serviceType: formData.serviceType,
+        requestVideoUrl: requestVideoUrl,
+        logoUrl: formData.logoUrl || null,
+        isActive: true,
+        thankYouVideoUrl: null,
+      };
+
+      const response = await apiRequest("POST", "/api/campaigns", campaignData);
+      
+      setFormData({ ...formData, requestVideoUrl });
+      setShowVideoRecorder(false);
+      
+      toast({
+        title: "Campaign created!",
+        description: "Your testimonial campaign has been created with video successfully.",
+      });
+      
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'campaigns'] });
+      onClose();
     } catch (error: any) {
       toast({
         title: "Error",
@@ -133,7 +132,7 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
       description: formData.description || null,
       serviceType: formData.serviceType,
       requestVideoUrl: formData.requestVideoUrl,
-      backgroundVideoUrl: formData.backgroundVideoUrl || null,
+      logoUrl: formData.logoUrl || null,
       isActive: true,
       thankYouVideoUrl: null,
     });
@@ -186,27 +185,16 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
                 
                 <div>
                   <Label htmlFor="serviceType">Service Type *</Label>
-                  <Select
-                    onValueChange={(value) => setFormData({ ...formData, serviceType: value })}
+                  <Input
+                    id="serviceType"
                     value={formData.serviceType}
-                    data-testid="select-campaign-service-type"
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select service type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="Website Design">Website Design</SelectItem>
-                      <SelectItem value="SEO">SEO</SelectItem>
-                      <SelectItem value="Social Media Marketing">Social Media Marketing</SelectItem>
-                      <SelectItem value="Logo Design">Logo Design</SelectItem>
-                      <SelectItem value="Consulting">Consulting</SelectItem>
-                      <SelectItem value="Photography">Photography</SelectItem>
-                      <SelectItem value="Video Production">Video Production</SelectItem>
-                      <SelectItem value="Other">Other</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    onChange={(e) => setFormData({ ...formData, serviceType: e.target.value })}
+                    placeholder="e.g., Website Design, Plumbing, Lawn Care, Digital Marketing"
+                    required
+                    data-testid="input-campaign-service-type"
+                  />
                   <p className="text-xs text-muted-foreground mt-1">
-                    Choose the service this campaign represents
+                    Enter the specific service this campaign represents
                   </p>
                 </div>
                 
@@ -251,17 +239,17 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
                 
                 
                 <div>
-                  <Label htmlFor="backgroundVideoUrl">Background Video URL (Optional)</Label>
+                  <Label htmlFor="logoUrl">Business Logo URL (Optional)</Label>
                   <Input
-                    id="backgroundVideoUrl"
+                    id="logoUrl"
                     type="url"
-                    value={formData.backgroundVideoUrl}
-                    onChange={(e) => setFormData({ ...formData, backgroundVideoUrl: e.target.value })}
-                    placeholder="https://your-video-url.com/welcome.mp4"
-                    data-testid="input-campaign-background-video"
+                    value={formData.logoUrl}
+                    onChange={(e) => setFormData({ ...formData, logoUrl: e.target.value })}
+                    placeholder="https://your-logo-url.com/logo.png"
+                    data-testid="input-campaign-logo"
                   />
                   <p className="text-xs text-muted-foreground mt-1">
-                    Video to play before testimonial choices
+                    PNG logo to overlay on your request video (top-left corner)
                   </p>
                 </div>
                 

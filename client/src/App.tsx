@@ -7,12 +7,17 @@ import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
 import TestimonialForm from "@/pages/testimonial-form";
 import ContactsPage from "@/pages/contacts";
+import SettingsPage from "@/pages/settings";
+
+// Demo business ID for development
+const DEMO_BUSINESS_ID = "demo-business-123";
 
 function Router() {
   return (
     <Switch>
-      <Route path="/" component={Dashboard} />
-      <Route path="/contacts" component={ContactsPage} />
+      <Route path="/" component={() => <Dashboard businessId={DEMO_BUSINESS_ID} />} />
+      <Route path="/contacts" component={() => <ContactsPage businessId={DEMO_BUSINESS_ID} />} />
+      <Route path="/settings" component={() => <SettingsPage businessId={DEMO_BUSINESS_ID} />} />
       <Route path="/testimonial/:campaignId" component={TestimonialForm} />
       <Route component={NotFound} />
     </Switch>

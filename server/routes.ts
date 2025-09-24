@@ -71,6 +71,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.patch('/api/businesses/:id', async (req, res) => {
+    try {
+      const businessId = req.params.id;
+      const updates = req.body;
+      
+      // Validate allowed fields for business updates  
+      const allowedFields = ['name', 'email', 'serviceTypes', 'webhookUrl', 'googleReviewUrl'];
+      const updateData: any = {};
+      
+      for (const field of allowedFields) {
+        if (field in updates) {
+          updateData[field] = updates[field];
+        }
+      }
+      
+      const updatedBusiness = await storage.updateBusiness(businessId, updateData);
+      if (!updatedBusiness) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+      
+      res.json(updatedBusiness);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
   // Campaign routes
   app.post('/api/campaigns', async (req, res) => {
     try {
@@ -243,28 +269,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Campaign request video upload endpoint
-  app.post('/api/campaigns/:campaignId/request-video', upload.single('video'), async (req, res) => {
+  // Generic video upload endpoint for atomic campaign creation
+  app.post('/api/upload/video', upload.single('video'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ message: 'Video file is required' });
       }
 
-      const campaignId = req.params.campaignId;
-      const requestVideoUrl = `/uploads/${req.file.filename}`;
+      const videoUrl = `/uploads/${req.file.filename}`;
       
-      // Update the campaign with the new request video URL
-      const updatedCampaign = await storage.updateCampaign(campaignId, {
-        requestVideoUrl: requestVideoUrl
-      });
-
-      if (!updatedCampaign) {
-        return res.status(404).json({ message: 'Campaign not found' });
-      }
-
       res.json({ 
-        requestVideoUrl,
-        message: 'Campaign request video uploaded successfully' 
+        videoUrl,
+        message: 'Video uploaded successfully' 
       });
     } catch (error: any) {
       res.status(400).json({ message: error.message });
@@ -360,18 +376,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Background video upload for campaigns
-  app.post('/api/campaigns/:id/background-video', upload.single('backgroundVideo'), async (req, res) => {
+  // Create separate multer instance for image uploads
+  const imageUpload = multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        cb(null, './uploads');
+      },
+      filename: (req, file, cb) => {
+        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+        cb(null, uniqueSuffix + '.' + file.originalname.split('.').pop());
+      }
+    }),
+    limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit for images
+    fileFilter: (req, file, cb) => {
+      if (file.mimetype.startsWith('image/')) {
+        cb(null, true);
+      } else {
+        const error = new Error('Only image files are allowed') as any;
+        error.code = 'INVALID_FILE_TYPE';
+        cb(error, false);
+      }
+    }
+  });
+
+  // Logo upload for campaigns
+  app.post('/api/campaigns/:id/logo', imageUpload.single('logo'), async (req, res) => {
     try {
       if (!req.file) {
-        return res.status(400).json({ message: 'Background video file is required' });
+        return res.status(400).json({ message: 'Logo file is required' });
       }
 
-      const backgroundVideoUrl = `/uploads/${req.file.filename}`;
+      const logoUrl = `/uploads/${req.file.filename}`;
       
-      // Update the campaign with the new background video URL
+      // Update the campaign with the new logo URL
       const campaign = await storage.updateCampaign(req.params.id, {
-        backgroundVideoUrl
+        logoUrl: logoUrl
       });
 
       if (!campaign) {
@@ -379,8 +418,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       res.json({ 
-        backgroundVideoUrl,
-        message: 'Background video uploaded successfully'
+        logoUrl,
+        message: 'Logo uploaded successfully'
       });
     } catch (error: any) {
       res.status(400).json({ message: error.message });
