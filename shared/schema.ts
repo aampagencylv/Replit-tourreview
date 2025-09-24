@@ -20,6 +20,8 @@ export const campaigns = pgTable("campaigns", {
   webhookUrl: text("webhook_url"),
   isActive: boolean("is_active").default(true).notNull(),
   thankYouVideoUrl: text("thank_you_video_url"),
+  googleReviewUrl: text("google_review_url"),
+  backgroundVideoUrl: text("background_video_url"),
   responseCount: integer("response_count").default(0).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
