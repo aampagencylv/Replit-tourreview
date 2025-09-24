@@ -57,6 +57,9 @@ export const contacts = pgTable("contacts", {
   name: text("name").notNull(),
   email: text("email"),
   phone: text("phone"),
+  product: text("product"), // Product booked/bought
+  activityDate: timestamp("activity_date"), // Date of activity
+  purchaseDate: timestamp("purchase_date"), // Date of purchase
   tags: text("tags").array().default([]),
   notes: text("notes"),
   isActive: boolean("is_active").default(true).notNull(),

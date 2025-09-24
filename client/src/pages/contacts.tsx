@@ -53,6 +53,9 @@ export default function ContactsPage() {
       name: "",
       email: "",
       phone: "",
+      product: "",
+      activityDate: undefined,
+      purchaseDate: undefined,
       notes: "",
       tags: [],
       isActive: true
@@ -142,10 +145,18 @@ export default function ContactsPage() {
     const lines = bulkImportText.trim().split('\n');
     const contactsToImport = lines.map(line => {
       const parts = line.split(',').map(p => p.trim());
+      
+      // Parse dates safely
+      const activityDate = parts[4] ? (isNaN(Date.parse(parts[4])) ? undefined : new Date(parts[4])) : undefined;
+      const purchaseDate = parts[5] ? (isNaN(Date.parse(parts[5])) ? undefined : new Date(parts[5])) : undefined;
+      
       return {
         name: parts[0] || '',
         email: parts[1] || '',
         phone: parts[2] || '',
+        product: parts[3] || '',
+        activityDate,
+        purchaseDate,
         businessId
       };
     }).filter(contact => contact.name && contact.email);
@@ -208,7 +219,15 @@ export default function ContactsPage() {
                 </DialogDescription>
               </DialogHeader>
               <Form {...addContactForm}>
-                <form onSubmit={addContactForm.handleSubmit((data) => addContactMutation.mutate(data))} className="space-y-4">
+                <form onSubmit={addContactForm.handleSubmit((data) => {
+                  // Transform date strings to Date objects for API
+                  const transformedData = {
+                    ...data,
+                    activityDate: data.activityDate ? new Date(data.activityDate) : undefined,
+                    purchaseDate: data.purchaseDate ? new Date(data.purchaseDate) : undefined
+                  };
+                  addContactMutation.mutate(transformedData);
+                })} className="space-y-4">
                   <FormField
                     control={addContactForm.control}
                     name="name"
@@ -245,6 +264,58 @@ export default function ContactsPage() {
                         <FormLabel>Phone</FormLabel>
                         <FormControl>
                           <Input placeholder="+1 (555) 123-4567" data-testid="input-contact-phone" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  
+                  <FormField
+                    control={addContactForm.control}
+                    name="product"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Product/Service</FormLabel>
+                        <FormControl>
+                          <Input placeholder="Product or service purchased" data-testid="input-contact-product" {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  
+                  <FormField
+                    control={addContactForm.control}
+                    name="activityDate"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Activity Date</FormLabel>
+                        <FormControl>
+                          <Input 
+                            type="date"
+                            data-testid="input-contact-activity-date" 
+                            value={field.value ? new Date(field.value).toISOString().split('T')[0] : ''}
+                            onChange={(e) => field.onChange(e.target.value ? new Date(e.target.value) : undefined)}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  
+                  <FormField
+                    control={addContactForm.control}
+                    name="purchaseDate"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Purchase Date</FormLabel>
+                        <FormControl>
+                          <Input 
+                            type="date"
+                            data-testid="input-contact-purchase-date" 
+                            value={field.value ? new Date(field.value).toISOString().split('T')[0] : ''}
+                            onChange={(e) => field.onChange(e.target.value ? new Date(e.target.value) : undefined)}
+                          />
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -298,12 +369,12 @@ export default function ContactsPage() {
               <DialogHeader>
                 <DialogTitle>Bulk Import Contacts</DialogTitle>
                 <DialogDescription>
-                  Import multiple contacts at once. Enter one contact per line in the format: Name, Email, Phone
+                  Import multiple contacts at once. Enter one contact per line in the format: Name, Email, Phone, Product, Activity Date (YYYY-MM-DD), Purchase Date (YYYY-MM-DD)
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4">
                 <Textarea
-                  placeholder="John Doe, john@example.com, +1-555-123-4567&#10;Jane Smith, jane@example.com, +1-555-987-6543"
+                  placeholder="John Doe, john@example.com, +1-555-123-4567, Website Design, 2024-12-01, 2024-12-15&#10;Jane Smith, jane@example.com, +1-555-987-6543, SEO Package, 2024-11-20, 2024-11-25"
                   value={bulkImportText}
                   onChange={(e) => setBulkImportText(e.target.value)}
                   rows={8}
@@ -535,6 +606,29 @@ export default function ContactsPage() {
                             </span>
                           )}
                         </div>
+                        
+                        {(contact.product || contact.activityDate || contact.purchaseDate) && (
+                          <div className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+                            {contact.product && (
+                              <span data-testid={`text-contact-product-${contact.id}`}>
+                                Product: {contact.product}
+                              </span>
+                            )}
+                            {contact.product && (contact.activityDate || contact.purchaseDate) && " • "}
+                            {contact.activityDate && (
+                              <span data-testid={`text-contact-activity-date-${contact.id}`}>
+                                Activity: {new Date(contact.activityDate).toLocaleDateString()}
+                              </span>
+                            )}
+                            {contact.activityDate && contact.purchaseDate && " • "}
+                            {contact.purchaseDate && (
+                              <span data-testid={`text-contact-purchase-date-${contact.id}`}>
+                                Purchase: {new Date(contact.purchaseDate).toLocaleDateString()}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        
                         {contact.notes && (
                           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
                             {contact.notes}
