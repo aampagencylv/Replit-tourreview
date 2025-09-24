@@ -279,6 +279,7 @@ export class MemStorage implements IStorage {
       ...insertBusiness,
       id,
       webhookUrl: insertBusiness.webhookUrl ?? null,
+      googleReviewUrl: insertBusiness.googleReviewUrl ?? null,
       createdAt: new Date(),
     };
     this.businesses.set(id, business);
@@ -302,10 +303,7 @@ export class MemStorage implements IStorage {
       ...insertCampaign,
       id,
       description: insertCampaign.description ?? null,
-      questions: insertCampaign.questions ?? null,
-      webhookUrl: insertCampaign.webhookUrl ?? null,
       thankYouVideoUrl: insertCampaign.thankYouVideoUrl ?? null,
-      googleReviewUrl: insertCampaign.googleReviewUrl ?? null,
       backgroundVideoUrl: insertCampaign.backgroundVideoUrl ?? null,
       isActive: insertCampaign.isActive ?? true,
       responseCount: 0,

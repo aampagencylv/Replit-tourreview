@@ -5,9 +5,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { X } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { X, Video, Upload } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import VideoRecorder from "@/components/video-recorder";
 import type { InsertCampaign } from "@shared/schema";
 
 interface CampaignFormProps {
@@ -20,11 +22,76 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
   const [formData, setFormData] = useState({
     name: "",
     description: "",
-    questions: "",
-    webhookUrl: "",
-    googleReviewUrl: "",
+    serviceType: "",
+    requestVideoUrl: "",
     backgroundVideoUrl: "",
   });
+  const [showVideoRecorder, setShowVideoRecorder] = useState(false);
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+
+  const handleVideoRecorded = async (blob: Blob) => {
+    setIsUploadingVideo(true);
+    try {
+      // Create campaign first
+      if (!formData.serviceType) {
+        toast({
+          title: "Error",
+          description: "Please select a service type first",
+          variant: "destructive",
+        });
+        setIsUploadingVideo(false);
+        return;
+      }
+
+      // Create campaign without request video URL initially
+      const tempCampaignData = {
+        businessId,
+        name: formData.name,
+        description: formData.description || null,
+        serviceType: formData.serviceType,
+        requestVideoUrl: "temp", // Temporary value to satisfy schema
+        backgroundVideoUrl: formData.backgroundVideoUrl || null,
+        isActive: true,
+        thankYouVideoUrl: null,
+      };
+
+      const response = await apiRequest("POST", "/api/campaigns", tempCampaignData);
+      const newCampaign = await response.json();
+
+      // Upload video for the new campaign
+      const formDataUpload = new FormData();
+      formDataUpload.append('video', blob, 'request-video.webm');
+
+      const uploadResponse = await fetch(`/api/campaigns/${newCampaign.id}/request-video`, {
+        method: 'POST',
+        body: formDataUpload,
+      });
+
+      if (uploadResponse.ok) {
+        const uploadResult = await uploadResponse.json();
+        setFormData({ ...formData, requestVideoUrl: uploadResult.requestVideoUrl });
+        setShowVideoRecorder(false);
+        
+        toast({
+          title: "Campaign created!",
+          description: "Your testimonial campaign has been created with video successfully.",
+        });
+        
+        queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'campaigns'] });
+        onClose();
+      } else {
+        throw new Error('Failed to upload video');
+      }
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message || "Failed to create campaign with video",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUploadingVideo(false);
+    }
+  };
 
   const createCampaignMutation = useMutation({
     mutationFn: async (data: InsertCampaign) => {
@@ -51,18 +118,21 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     
-    const questions = formData.questions
-      .split('\n')
-      .map(q => q.trim())
-      .filter(q => q.length > 0);
+    if (!formData.serviceType || !formData.requestVideoUrl) {
+      toast({
+        title: "Error",
+        description: "Service type and request video are required",
+        variant: "destructive",
+      });
+      return;
+    }
 
     createCampaignMutation.mutate({
       businessId,
       name: formData.name,
       description: formData.description || null,
-      questions: questions.length > 0 ? questions : null,
-      webhookUrl: formData.webhookUrl || null,
-      googleReviewUrl: formData.googleReviewUrl || null,
+      serviceType: formData.serviceType,
+      requestVideoUrl: formData.requestVideoUrl,
       backgroundVideoUrl: formData.backgroundVideoUrl || null,
       isActive: true,
       thankYouVideoUrl: null,
@@ -115,49 +185,70 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
                 </div>
                 
                 <div>
-                  <Label htmlFor="questions">Questions for Customers</Label>
-                  <Textarea
-                    id="questions"
-                    value={formData.questions}
-                    onChange={(e) => setFormData({ ...formData, questions: e.target.value })}
-                    placeholder="Enter questions (one per line)"
-                    rows={3}
-                    data-testid="input-campaign-questions"
-                  />
+                  <Label htmlFor="serviceType">Service Type *</Label>
+                  <Select
+                    onValueChange={(value) => setFormData({ ...formData, serviceType: value })}
+                    value={formData.serviceType}
+                    data-testid="select-campaign-service-type"
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select service type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Website Design">Website Design</SelectItem>
+                      <SelectItem value="SEO">SEO</SelectItem>
+                      <SelectItem value="Social Media Marketing">Social Media Marketing</SelectItem>
+                      <SelectItem value="Logo Design">Logo Design</SelectItem>
+                      <SelectItem value="Consulting">Consulting</SelectItem>
+                      <SelectItem value="Photography">Photography</SelectItem>
+                      <SelectItem value="Video Production">Video Production</SelectItem>
+                      <SelectItem value="Other">Other</SelectItem>
+                    </SelectContent>
+                  </Select>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Enter one question per line
+                    Choose the service this campaign represents
                   </p>
                 </div>
                 
                 <div>
-                  <Label htmlFor="webhookUrl">Webhook URL (Optional)</Label>
-                  <Input
-                    id="webhookUrl"
-                    type="url"
-                    value={formData.webhookUrl}
-                    onChange={(e) => setFormData({ ...formData, webhookUrl: e.target.value })}
-                    placeholder="https://your-webhook-url.com"
-                    data-testid="input-campaign-webhook"
-                  />
-                  <p className="text-xs text-muted-foreground mt-1">
-                    For Zapier integration and SMS campaigns
-                  </p>
+                  <Label>Request Video *</Label>
+                  <div className="space-y-3">
+                    {formData.requestVideoUrl ? (
+                      <div className="flex items-center space-x-3 p-3 bg-muted rounded-lg">
+                        <Video className="h-5 w-5 text-green-600" />
+                        <span className="text-sm">Video recorded successfully</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setFormData({ ...formData, requestVideoUrl: "" });
+                            setShowVideoRecorder(true);
+                          }}
+                          data-testid="button-re-record-video"
+                        >
+                          Re-record
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setShowVideoRecorder(true)}
+                        className="w-full flex items-center space-x-2"
+                        disabled={!formData.name || !formData.serviceType}
+                        data-testid="button-record-request-video"
+                      >
+                        <Video className="h-4 w-4" />
+                        <span>Record Request Video</span>
+                      </Button>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Record your personal video asking customers for testimonials
+                    </p>
+                  </div>
                 </div>
                 
-                <div>
-                  <Label htmlFor="googleReviewUrl">Google Review Link (Optional)</Label>
-                  <Input
-                    id="googleReviewUrl"
-                    type="url"
-                    value={formData.googleReviewUrl}
-                    onChange={(e) => setFormData({ ...formData, googleReviewUrl: e.target.value })}
-                    placeholder="https://g.page/r/CTGoKI6yd4tvEBM/review"
-                    data-testid="input-campaign-google-review"
-                  />
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Direct customers to leave Google reviews
-                  </p>
-                </div>
                 
                 <div>
                   <Label htmlFor="backgroundVideoUrl">Background Video URL (Optional)</Label>
@@ -178,7 +269,7 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
                   <Button 
                     type="submit" 
                     className="flex-1"
-                    disabled={createCampaignMutation.isPending}
+                    disabled={createCampaignMutation.isPending || !formData.requestVideoUrl}
                     data-testid="button-create-campaign-submit"
                   >
                     {createCampaignMutation.isPending ? "Creating..." : "Create Campaign"}
@@ -197,6 +288,29 @@ export default function CampaignForm({ businessId, onClose }: CampaignFormProps)
           </Card>
         </div>
       </div>
+      
+      {/* Video Recorder Modal */}
+      {showVideoRecorder && (
+        <div className="fixed inset-0 z-60 bg-black/50 backdrop-blur-sm">
+          <div className="fixed inset-0 flex items-center justify-center p-4">
+            <div className="bg-background rounded-lg p-6 w-full max-w-2xl">
+              <h3 className="text-lg font-semibold mb-4">Record Your Request Video</h3>
+              <p className="text-sm text-muted-foreground mb-4">
+                Record a personal message asking your customers to leave a video testimonial for your {formData.serviceType} service.
+              </p>
+              <VideoRecorder 
+                onVideoRecorded={handleVideoRecorded}
+                onCancel={() => setShowVideoRecorder(false)}
+              />
+              {isUploadingVideo && (
+                <div className="mt-4 text-center">
+                  <p className="text-sm">Uploading video and creating campaign...</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

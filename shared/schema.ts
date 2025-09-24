@@ -7,7 +7,8 @@ export const businesses = pgTable("businesses", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
   email: text("email").notNull(),
-  webhookUrl: text("webhook_url"),
+  webhookUrl: text("webhook_url"), // For Zapier integration
+  googleReviewUrl: text("google_review_url"), // Global Google review link
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -16,12 +17,11 @@ export const campaigns = pgTable("campaigns", {
   businessId: varchar("business_id").references(() => businesses.id).notNull(),
   name: text("name").notNull(),
   description: text("description"),
-  questions: text("questions").array(),
-  webhookUrl: text("webhook_url"),
+  serviceType: text("service_type").notNull(), // Website Design, SEO, Social Media, etc.
+  requestVideoUrl: text("request_video_url").notNull(), // Business owner's video request
   isActive: boolean("is_active").default(true).notNull(),
-  thankYouVideoUrl: text("thank_you_video_url"),
-  googleReviewUrl: text("google_review_url"),
-  backgroundVideoUrl: text("background_video_url"),
+  thankYouVideoUrl: text("thank_you_video_url"), // Post-submission thank you video
+  backgroundVideoUrl: text("background_video_url"), // Optional background/branding video
   responseCount: integer("response_count").default(0).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

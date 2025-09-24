@@ -127,6 +127,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         campaignId: req.body.campaignId,
         customerName: req.body.customerName,
         customerEmail: req.body.customerEmail,
+        type: 'video',
         videoUrl: `/uploads/${req.file.filename}`,
         transcript: req.body.transcript,
         duration: parseInt(req.body.duration) || null,
@@ -151,8 +152,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         // Trigger webhook if configured
-        if (campaign.webhookUrl || business?.webhookUrl) {
-          const webhookUrl = campaign.webhookUrl || business?.webhookUrl;
+        if (business?.webhookUrl) {
+          const webhookUrl = business.webhookUrl;
           try {
             await fetch(webhookUrl!, {
               method: 'POST',
@@ -212,8 +213,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         // Trigger webhook if configured
-        if (campaign.webhookUrl || business?.webhookUrl) {
-          const webhookUrl = campaign.webhookUrl || business?.webhookUrl;
+        if (business?.webhookUrl) {
+          const webhookUrl = business.webhookUrl;
           try {
             await fetch(webhookUrl!, {
               method: 'POST',
@@ -237,6 +238,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       res.json(testimonial);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
+  // Campaign request video upload endpoint
+  app.post('/api/campaigns/:campaignId/request-video', upload.single('video'), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: 'Video file is required' });
+      }
+
+      const campaignId = req.params.campaignId;
+      const requestVideoUrl = `/uploads/${req.file.filename}`;
+      
+      // Update the campaign with the new request video URL
+      const updatedCampaign = await storage.updateCampaign(campaignId, {
+        requestVideoUrl: requestVideoUrl
+      });
+
+      if (!updatedCampaign) {
+        return res.status(404).json({ message: 'Campaign not found' });
+      }
+
+      res.json({ 
+        requestVideoUrl,
+        message: 'Campaign request video uploaded successfully' 
+      });
     } catch (error: any) {
       res.status(400).json({ message: error.message });
     }
