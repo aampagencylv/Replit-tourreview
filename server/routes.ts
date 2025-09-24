@@ -257,7 +257,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         campaignName: campaign.name,
         customerName,
         customerPhone,
-        message: `Hi ${customerName}! We'd love to hear about your experience. Please share a quick video testimonial: ${testimonialLink}`
+        message: `Hi ${customerName || 'there'}! We'd love to hear about your experience. Please share a quick video testimonial: ${testimonialLink}`
       });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
