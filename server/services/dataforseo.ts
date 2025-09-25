@@ -521,8 +521,9 @@ export class DataForSEOService {
     if (sources.includes('google')) {
       console.log(`Comprehensive Google sync for ${businessName} - fetching new reviews beyond ${previousCounts.google}`);
       
-      // Get all Google reviews (DataForSEO handles pagination internally)
-      const googleReviews = await this.getGoogleReviews(businessId, businessName, placeId);
+      // Use batch method with high depth to get ALL available reviews (not just 10)
+      // Set depth to 300 to ensure we get all 207+ Vegas Jeep Tours reviews
+      const googleReviews = await this.getGoogleReviewsBatch(businessId, businessName, placeId, 'United States', 300);
       
       // Filter to only new reviews beyond previous count (incremental sync)
       const newGoogleReviews = googleReviews.slice(previousCounts.google);

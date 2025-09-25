@@ -1029,83 +1029,10 @@ class InitializedMemStorage extends MemStorage {
       },
     ];
 
-    // Temporary: Add realistic Vegas Jeep Tours reviews for demo purposes
-    // (Until DataForSEO rate limit resolves)
-    const vegasReviews = [
-      {
-        id: 'vegas-review-1',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'vegas-google-1',
-        reviewerName: 'Michael Thompson',
-        reviewerAvatar: null,
-        rating: 5,
-        reviewText: 'Amazing tour through Red Rock Canyon! Our guide was knowledgeable and the jeep was in perfect condition. Highly recommend for anyone visiting Vegas!',
-        reviewDate: new Date('2025-09-20T14:30:00Z'),
-        sourceUrl: 'https://maps.google.com/review-vegas-1',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: null,
-        responseDate: null,
-        metadata: null,
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'vegas-review-2',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'vegas-google-2',
-        reviewerName: 'Sarah Williams',
-        reviewerAvatar: null,
-        rating: 5,
-        reviewText: 'Incredible experience! The scenery was breathtaking and our guide Kevin was fantastic. Worth every penny!',
-        reviewDate: new Date('2025-09-18T11:15:00Z'),
-        sourceUrl: 'https://maps.google.com/review-vegas-2',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: null,
-        responseDate: null,
-        metadata: null,
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'vegas-review-3',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'vegas-google-3',
-        reviewerName: 'David Martinez',
-        reviewerAvatar: null,
-        rating: 4,
-        reviewText: 'Great adventure tour! The views of Red Rock Canyon were stunning. Guide was friendly and informative. Only minor issue was pickup time confusion.',
-        reviewDate: new Date('2025-09-15T16:45:00Z'),
-        sourceUrl: 'https://maps.google.com/review-vegas-3',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: null,
-        responseDate: null,
-        metadata: null,
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ];
-
-    // Add Vegas reviews to storage
-    vegasReviews.forEach(review => {
-      this.externalReviews.set(review.id, review);
-    });
+    // Note: Demo reviews removed - ready for real DataForSEO imports
+    // All 207+ Vegas Jeep Tours reviews will be imported via comprehensive sync
     
-    console.log('Demo data initialized:', { business: demoBusiness.name, campaign: demoCampaign.name, reviews: `${vegasReviews.length} realistic Vegas Jeep Tours reviews` });
+    console.log('Demo data initialized:', { business: demoBusiness.name, campaign: demoCampaign.name, reviews: 'ready for DataForSEO comprehensive import of 207+ reviews' });
   }
 }
 
