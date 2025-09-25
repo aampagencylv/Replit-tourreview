@@ -1840,12 +1840,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let reviewSource: 'google' | 'tripadvisor' = 'google';
         
         if (taskTag.startsWith('ta:')) {
-          // TripAdvisor month-based tag
+          // TripAdvisor month-based tag: ta:{urlSlug}:month:{month}:{businessId}
           const taMatch = taskTag.match(/ta:[^:]+:month:[^:]+:([^:]+)$/);
           businessId = taMatch ? taMatch[1] : null;
           reviewSource = 'tripadvisor';
+        } else if (taskTag.includes(':google:comprehensive')) {
+          // Google comprehensive tag: business:{businessId}:google:comprehensive
+          const googleCompMatch = taskTag.match(/business:([^:]+):google:comprehensive/);
+          businessId = googleCompMatch ? googleCompMatch[1] : null;
+          reviewSource = 'google';
         } else {
-          // Google chunk-based tag  
+          // Legacy Google chunk-based tag: business:{businessId}:chunk:{n}
           const googleMatch = taskTag.match(/business:([^:]+):/);
           businessId = googleMatch ? googleMatch[1] : null;
           reviewSource = 'google';

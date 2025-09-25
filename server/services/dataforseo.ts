@@ -557,10 +557,10 @@ export class DataForSEOService {
     businessName: string, 
     placeId?: string, 
     location: string = 'United States',
-    totalDesired: number = 500
+    totalDesired: number = 2000 // Increased to handle businesses with 200+ reviews
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🎆 WEBHOOK-BASED SETUP: Getting ALL existing reviews using DataForSEO postback approach`);
+      console.log(`🎆 GOOGLE COMPREHENSIVE SYNC: Getting ALL ${totalDesired}+ reviews using high-depth webhook approach`);
       
       // Step 1: Get total review count via metadata discovery
       const discoveredCount = await this.getBusinessReviewCount(businessName, placeId, location);
@@ -570,13 +570,14 @@ export class DataForSEOService {
         reviewsToImport = discoveredCount;
         console.log(`📊 METADATA DISCOVERY: Found ${discoveredCount} reviews`);
       } else {
-        reviewsToImport = Math.min(totalDesired, 2000); // Conservative fallback
-        console.log(`🔄 FALLBACK: Using conservative estimate of ${reviewsToImport} reviews`);
+        reviewsToImport = totalDesired; // Use full target if metadata discovery fails
+        console.log(`🔄 FALLBACK: Using target of ${reviewsToImport} reviews (metadata discovery failed)`);
       }
       
-      // Step 2: Calculate chunks based on DataForSEO recommendations
-      const chunks = this.calculateReviewChunks(reviewsToImport);
-      console.log(`📦 CHUNKING STRATEGY: ${chunks.length} chunks planned`);
+      // Step 2: Use high-depth single task approach for Google (like comprehensive TripAdvisor)
+      // Google doesn't have month filtering, so use very high depth to capture everything
+      const maxDepth = Math.min(reviewsToImport, 3000); // High depth for comprehensive coverage
+      console.log(`📊 GOOGLE HIGH-DEPTH STRATEGY: Using single task with depth ${maxDepth} for comprehensive coverage`);
       
       // Step 3: Create webhook tasks for each chunk
       const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
@@ -590,25 +591,24 @@ export class DataForSEOService {
       const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
       const tasks: any[] = [];
       
-      for (const chunk of chunks) {
-        const tag = `business:${businessId}:chunk:${chunk.chunkIndex}`;
-        
-        const taskData = {
-          location_name: location,
-          language_name: 'English',
-          ...(placeId ? { place_id: placeId } : { keyword: businessName }),
-          depth: chunk.depth,
-          sort_by: 'newest',
-          tag: tag,
-          postback_url: postbackUrl
-        };
-        
-        tasks.push(taskData);
-        console.log(`🎯 Chunk ${chunk.chunkIndex}: ${chunk.depth} reviews (tag: ${tag})`);
-      }
+      // Create single high-depth task for comprehensive Google coverage
+      const tag = `business:${businessId}:google:comprehensive`;
       
-      // Step 4: Submit all tasks to DataForSEO with webhook delivery
-      console.log(`🚀 WEBHOOK SUBMISSION: Submitting ${tasks.length} tasks with postback delivery`);
+      const taskData = {
+        location_name: location,
+        language_name: 'English',
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        depth: maxDepth, // High depth for comprehensive historical coverage
+        sort_by: 'newest',
+        tag: tag,
+        postback_url: postbackUrl
+      };
+      
+      tasks.push(taskData);
+      console.log(`🎯 Google Comprehensive Task: ${maxDepth} depth for complete coverage (tag: ${tag})`);
+      
+      // Step 4: Submit high-depth Google task with webhook delivery
+      console.log(`🚀 GOOGLE WEBHOOK SUBMISSION: Submitting comprehensive task with postback delivery`);
       
       const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', tasks);
       
