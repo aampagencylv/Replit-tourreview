@@ -6,10 +6,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { 
   Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
   Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code,
-  ArrowLeft, Bell, Video
+  ArrowLeft, Bell, Video, Reply, Settings, AlertCircle, CheckCircle, Link as LinkIcon
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from 'wouter';
@@ -30,6 +33,8 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
   const [selectedRating, setSelectedRating] = useState<string>('all');
   const [sortBy, setSortBy] = useState<string>('date-desc');
   const [showVideoReviews, setShowVideoReviews] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [replyingToReview, setReplyingToReview] = useState<string | null>(null);
 
   const { data: business } = useQuery<Business>({
     queryKey: ['/api/businesses', businessId],
@@ -74,6 +79,84 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     },
   });
 
+  // Fetch Google My Business connection status
+  const { data: googleStatus } = useQuery<{
+    connected: boolean;
+    isExpired: boolean;
+    canRefresh: boolean;
+    hasLocation: boolean;
+    expiresAt: string;
+    scope: string;
+    businessManagementUrl?: string;
+    canConnect: boolean;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'google-status'],
+  });
+
+  // Connect to Google My Business
+  const connectGoogleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('POST', `/api/businesses/${businessId}/connect-google`);
+    },
+    onSuccess: (data: any) => {
+      // Redirect to Google OAuth flow
+      window.location.href = data.authUrl;
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to initiate Google connection. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Disconnect Google My Business
+  const disconnectGoogleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('DELETE', `/api/businesses/${businessId}/disconnect-google`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'google-status'] });
+      toast({
+        title: 'Success',
+        description: 'Google My Business disconnected successfully.',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to disconnect Google My Business. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Reply to Google review
+  const replyToReviewMutation = useMutation({
+    mutationFn: async ({ reviewId, replyText }: { reviewId: string; replyText: string }) => {
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/${reviewId}/reply`, {
+        replyText
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      setReplyingToReview(null);
+      setReplyText('');
+      toast({
+        title: 'Success',
+        description: 'Reply posted successfully to Google My Business.',
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to reply to review. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
   const handleApproveReview = (reviewId: string, approved: boolean) => {
     updateReviewMutation.mutate({
       reviewId,
@@ -86,6 +169,30 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
       reviewId,
       updates: { isPublished: published }
     });
+  };
+
+  const handleReplyToReview = (reviewId: string) => {
+    if (!replyText.trim()) {
+      toast({
+        title: 'Error',
+        description: 'Please enter a reply message.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    replyToReviewMutation.mutate({
+      reviewId,
+      replyText: replyText.trim()
+    });
+  };
+
+  const handleConnectGoogle = () => {
+    connectGoogleMutation.mutate();
+  };
+
+  const handleDisconnectGoogle = () => {
+    disconnectGoogleMutation.mutate();
   };
 
   const reviewsData = reviewsQuery.data || { reviews: [], totalCount: 0, hasMore: false };
@@ -311,6 +418,108 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
           </CardContent>
         </Card>
       </div>
+
+      {/* Google My Business Connection Status */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Globe className="h-5 w-5 text-blue-600" />
+            Google My Business Integration
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {googleStatus ? (
+            <div className="space-y-4">
+              {googleStatus.connected ? (
+                <div className="flex items-start justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle className="h-5 w-5 text-green-600" />
+                      <span className="font-medium text-green-700">Connected to Google My Business</span>
+                    </div>
+                    <div className="space-y-1 text-sm text-gray-600">
+                      <p>✓ Can reply to Google reviews directly from this platform</p>
+                      <p>✓ Location verified: {googleStatus.hasLocation ? 'Yes' : 'No'}</p>
+                      {googleStatus.expiresAt && (
+                        <p>• Access expires: {new Date(googleStatus.expiresAt).toLocaleDateString()}</p>
+                      )}
+                      {googleStatus.isExpired && (
+                        <Alert className="mt-2">
+                          <AlertCircle className="h-4 w-4" />
+                          <AlertDescription>
+                            Your Google authorization has expired. {googleStatus.canRefresh ? 'It will be refreshed automatically when needed.' : 'Please reconnect your account.'}
+                          </AlertDescription>
+                        </Alert>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    {googleStatus.businessManagementUrl && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => window.open(googleStatus.businessManagementUrl, '_blank')}
+                        data-testid="button-open-google-business"
+                      >
+                        <LinkIcon className="h-4 w-4 mr-1" />
+                        Manage on Google
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleDisconnectGoogle}
+                      disabled={disconnectGoogleMutation.isPending}
+                      data-testid="button-disconnect-google"
+                    >
+                      <X className="h-4 w-4 mr-1" />
+                      Disconnect
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-start justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="h-5 w-5 text-orange-600" />
+                      <span className="font-medium text-orange-700">Not connected to Google My Business</span>
+                    </div>
+                    <div className="space-y-1 text-sm text-gray-600">
+                      <p>• Connect to reply to Google reviews from this platform</p>
+                      <p>• Streamline your review management workflow</p>
+                      <p>• Respond faster to customer feedback</p>
+                    </div>
+                    {!googleStatus.canConnect && (
+                      <Alert className="mt-2">
+                        <AlertCircle className="h-4 w-4" />
+                        <AlertDescription>
+                          Google My Business integration is not configured. Please contact support to enable this feature.
+                        </AlertDescription>
+                      </Alert>
+                    )}
+                  </div>
+                  {googleStatus.canConnect && (
+                    <Button
+                      onClick={handleConnectGoogle}
+                      disabled={connectGoogleMutation.isPending}
+                      className="bg-blue-600 hover:bg-blue-700"
+                      data-testid="button-connect-google"
+                    >
+                      <LinkIcon className="h-4 w-4 mr-1" />
+                      Connect Google My Business
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-600"></div>
+              <span className="text-sm text-gray-600">Checking Google connection status...</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Filters and Controls */}
       <Card>
