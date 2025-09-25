@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import React from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { 
   Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
   Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code,
-  ArrowLeft, Bell
+  ArrowLeft, Bell, Video
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from 'wouter';
@@ -27,6 +28,8 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedSource, setSelectedSource] = useState<string>('all');
   const [selectedRating, setSelectedRating] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<string>('date-desc');
+  const [showVideoReviews, setShowVideoReviews] = useState(false);
 
   const { data: business } = useQuery<Business>({
     queryKey: ['/api/businesses', businessId],
@@ -34,6 +37,11 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
 
   const { data: reviews = [], isLoading } = useQuery<ExternalReview[]>({
     queryKey: ['/api/businesses', businessId, 'external-reviews'],
+  });
+
+  // Fetch video testimonials for video toggle
+  const { data: testimonials = [] } = useQuery<any[]>({
+    queryKey: ['/api/businesses', businessId, 'testimonials'],
   });
 
   const syncReviewsMutation = useMutation({
@@ -80,14 +88,34 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     });
   };
 
-  const filteredReviews = reviews.filter(review => {
-    const matchesSearch = review.reviewerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         review.reviewText.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesSource = selectedSource === 'all' || review.source === selectedSource;
-    const matchesRating = selectedRating === 'all' || review.rating.toString() === selectedRating;
-    
-    return matchesSearch && matchesSource && matchesRating;
-  });
+  // Filtering and sorting logic
+  const filteredAndSortedReviews = reviews
+    .filter(review => {
+      const matchesSearch = review.reviewerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                           review.reviewText.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchesSource = selectedSource === 'all' || review.source === selectedSource;
+      const matchesRating = selectedRating === 'all' || review.rating.toString() === selectedRating;
+      
+      return matchesSearch && matchesSource && matchesRating;
+    })
+    .sort((a, b) => {
+      switch (sortBy) {
+        case 'date-desc':
+          return new Date(b.reviewDate).getTime() - new Date(a.reviewDate).getTime();
+        case 'date-asc':
+          return new Date(a.reviewDate).getTime() - new Date(b.reviewDate).getTime();
+        case 'rating-desc':
+          return b.rating - a.rating;
+        case 'rating-asc':
+          return a.rating - b.rating;
+        case 'name-asc':
+          return a.reviewerName.localeCompare(b.reviewerName);
+        case 'name-desc':
+          return b.reviewerName.localeCompare(a.reviewerName);
+        default:
+          return 0;
+      }
+    });
 
   const renderStars = (rating: number) => (
     <div className="flex items-center gap-1">
@@ -280,56 +308,99 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
         </Card>
       </div>
 
-      {/* Filters */}
+      {/* Filters and Controls */}
       <Card>
         <CardContent className="p-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="flex-1">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-                <Input
-                  placeholder="Search reviews..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-10"
-                  data-testid="input-search-reviews"
-                />
+          <div className="space-y-4">
+            {/* Video/External Reviews Toggle */}
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-4">
+                <Button
+                  variant={!showVideoReviews ? "default" : "outline"}
+                  onClick={() => setShowVideoReviews(false)}
+                  className="flex items-center space-x-2"
+                  data-testid="button-external-reviews"
+                >
+                  <Globe className="h-4 w-4" />
+                  <span>External Reviews ({reviews.length})</span>
+                </Button>
+                <Button
+                  variant={showVideoReviews ? "default" : "outline"}
+                  onClick={() => setShowVideoReviews(true)}
+                  className="flex items-center space-x-2"
+                  data-testid="button-video-reviews"
+                >
+                  <Video className="h-4 w-4" />
+                  <span>Video Testimonials ({testimonials.length})</span>
+                </Button>
               </div>
             </div>
-            
-            <select 
-              value={selectedSource}
-              onChange={(e) => setSelectedSource(e.target.value)}
-              className="px-3 py-2 border rounded-md"
-              data-testid="select-source-filter"
-            >
-              <option value="all">All Sources</option>
-              <option value="google">Google</option>
-              <option value="tripadvisor">TripAdvisor</option>
-              <option value="yelp">Yelp</option>
-            </select>
-            
-            <select 
-              value={selectedRating}
-              onChange={(e) => setSelectedRating(e.target.value)}
-              className="px-3 py-2 border rounded-md"
-              data-testid="select-rating-filter"
-            >
-              <option value="all">All Ratings</option>
-              <option value="5">5 Stars</option>
-              <option value="4">4 Stars</option>
-              <option value="3">3 Stars</option>
-              <option value="2">2 Stars</option>
-              <option value="1">1 Star</option>
-            </select>
+
+            {/* Search and Filters Row */}
+            {!showVideoReviews && (
+              <div className="flex flex-col sm:flex-row gap-4">
+                <div className="flex-1">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                    <Input
+                      placeholder="Search reviews by name or content..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="pl-10"
+                      data-testid="input-search-reviews"
+                    />
+                  </div>
+                </div>
+                
+                <select 
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="px-3 py-2 border rounded-md bg-background"
+                  data-testid="select-sort-by"
+                >
+                  <option value="date-desc">Newest First</option>
+                  <option value="date-asc">Oldest First</option>
+                  <option value="rating-desc">Highest Rating</option>
+                  <option value="rating-asc">Lowest Rating</option>
+                  <option value="name-asc">Name A-Z</option>
+                  <option value="name-desc">Name Z-A</option>
+                </select>
+                
+                <select 
+                  value={selectedSource}
+                  onChange={(e) => setSelectedSource(e.target.value)}
+                  className="px-3 py-2 border rounded-md bg-background"
+                  data-testid="select-source-filter"
+                >
+                  <option value="all">All Sources</option>
+                  <option value="google">Google</option>
+                  <option value="tripadvisor">TripAdvisor</option>
+                </select>
+                
+                <select 
+                  value={selectedRating}
+                  onChange={(e) => setSelectedRating(e.target.value)}
+                  className="px-3 py-2 border rounded-md bg-background"
+                  data-testid="select-rating-filter"
+                >
+                  <option value="all">All Ratings</option>
+                  <option value="5">5 Stars</option>
+                  <option value="4">4 Stars</option>
+                  <option value="3">3 Stars</option>
+                  <option value="2">2 Stars</option>
+                  <option value="1">1 Star</option>
+                </select>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
 
       {/* Reviews List */}
       <div className="space-y-4">
-        {filteredReviews.length === 0 ? (
-          <Card>
+        {!showVideoReviews ? (
+          filteredAndSortedReviews.length === 0 ? (
+            <Card>
             <CardContent className="p-8 text-center">
               <MessageSquare className="h-12 w-12 text-gray-400 mx-auto mb-4" />
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
@@ -341,7 +412,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             </CardContent>
           </Card>
         ) : (
-          filteredReviews.map((review) => (
+          filteredAndSortedReviews.map((review) => (
             <Card key={review.id} className="hover:shadow-md transition-shadow">
               <CardContent className="p-6">
                 <div className="flex items-start justify-between">
@@ -450,6 +521,66 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
               </CardContent>
             </Card>
           ))
+        ) : (
+          <div className="space-y-4">
+            {testimonials.length === 0 ? (
+              <Card>
+                <CardContent className="p-8 text-center">
+                  <Video className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
+                    No video testimonials found
+                  </h3>
+                  <p className="text-gray-600 dark:text-gray-400">
+                    Create a testimonial campaign to start collecting video reviews.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              testimonials.map((testimonial: any) => (
+                <Card key={testimonial.id} className="hover:shadow-md transition-shadow">
+                  <CardContent className="p-6">
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1">
+                        <div className="flex items-center gap-3 mb-3">
+                          <Avatar className="h-10 w-10">
+                            <AvatarFallback className="bg-primary/10 text-primary">
+                              {testimonial.customerName ? testimonial.customerName.charAt(0).toUpperCase() : 'A'}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="flex-1">
+                            <h4 className="font-semibold text-gray-900 dark:text-white">
+                              {testimonial.customerName || 'Anonymous'}
+                            </h4>
+                            {testimonial.rating && (
+                              <div className="flex items-center gap-2 mt-1">
+                                {renderStars(testimonial.rating)}
+                                <span className="text-sm text-gray-500">
+                                  {new Date(testimonial.createdAt).toLocaleDateString()}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        
+                        {testimonial.testimonialText && (
+                          <p className="text-gray-700 dark:text-gray-300 mb-4 leading-relaxed">
+                            {testimonial.testimonialText}
+                          </p>
+                        )}
+                        
+                        {testimonial.videoUrl && (
+                          <div className="flex items-center gap-2 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
+                            <Video className="h-5 w-5 text-blue-600" />
+                            <span className="text-sm text-blue-600 font-medium">Video testimonial available</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))
+            )}
+          </div>
         )}
       </div>
         </TabsContent>
