@@ -753,12 +753,12 @@ export class DataForSEOService {
     if (sources.includes('google')) {
       console.log(`Comprehensive Google sync for ${businessName} - using architect-recommended pagination strategy`);
       
-      // Use production-ready paginated approach (depth=50 pages with 40601 retry logic)
-      const allGoogleReviews = await this.getGoogleReviewsPaginated(
-        businessId, businessName, placeId, 'United States', 300 // Target up to 300 reviews
+      // Use single-task deep crawl approach (depth=300) to get all reviews in one task
+      const allGoogleReviews = await this.getGoogleReviewsDeepCrawl(
+        businessId, businessName, placeId, 'United States', 300 // Single task with depth=300
       );
       
-      console.log(`Paginated sync completed: ${allGoogleReviews.length} total reviews fetched`);
+      console.log(`Deep crawl sync completed: ${allGoogleReviews.length} total reviews fetched`);
       
       // Filter to only new reviews beyond previous count (incremental sync)
       const newGoogleReviews = allGoogleReviews.slice(previousCounts.google);
@@ -841,6 +841,28 @@ export class DataForSEOService {
     } catch (error) {
       console.error('Failed to respond to Google review:', error);
       return false;
+    }
+  }
+
+  /**
+   * Get Google reviews using single-task deep crawl approach (depth=300)
+   * Addresses pagination issue where DataForSEO returns same newest reviews per page
+   */
+  async getGoogleReviewsDeepCrawl(businessId: string, businessName: string, placeId?: string, location: string = 'United States', depth: number = 300): Promise<InsertExternalReview[]> {
+    console.log(`🔍 Starting deep crawl: single task with depth=${depth} to get all reviews`);
+    
+    try {
+      // Use the existing batch method but with increased depth for deep crawl
+      const deepCrawlReviews = await this.getGoogleReviewsBatchWithProperRetry(
+        businessId, businessName, placeId, location, depth, 1 // Single task with deep depth
+      );
+      
+      console.log(`🎉 Deep crawl complete: ${deepCrawlReviews.length} total reviews fetched`);
+      return deepCrawlReviews;
+      
+    } catch (error) {
+      console.error(`💥 Error in deep crawl fetch:`, error);
+      return [];
     }
   }
 }
