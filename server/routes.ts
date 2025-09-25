@@ -18,6 +18,7 @@ import {
 } from "@shared/schema";
 import { sendTestimonialNotification, sendTestimonialRequest } from "./services/resend";
 import { dataForSEOService } from "./services/dataforseo";
+import { googlePlacesService, type BusinessSearchResult } from "./services/google-places";
 
 // Configure multer for file uploads
 const uploadStorage = multer.diskStorage({
@@ -1017,6 +1018,123 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.send(widgetScript);
     } catch (error: any) {
       res.status(500).send('// Widget unavailable');
+    }
+  });
+
+  // Business Search APIs for signup flow
+  app.get('/api/business/search', async (req, res) => {
+    try {
+      const { query, location } = req.query;
+      
+      if (!query || typeof query !== 'string') {
+        return res.status(400).json({ message: 'Query parameter is required' });
+      }
+
+      const businesses = await googlePlacesService.searchBusinesses(
+        query, 
+        location as string
+      );
+
+      res.json({
+        businesses,
+        count: businesses.length
+      });
+    } catch (error: any) {
+      console.error('Business search error:', error);
+      res.status(500).json({ message: 'Failed to search businesses' });
+    }
+  });
+
+  app.get('/api/business/details/:placeId', async (req, res) => {
+    try {
+      const { placeId } = req.params;
+      
+      if (!placeId) {
+        return res.status(400).json({ message: 'Place ID is required' });
+      }
+
+      const business = await googlePlacesService.getPlaceDetails(placeId);
+      
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+
+      res.json(business);
+    } catch (error: any) {
+      console.error('Business details error:', error);
+      res.status(500).json({ message: 'Failed to get business details' });
+    }
+  });
+
+  app.get('/api/business/nearby', async (req, res) => {
+    try {
+      const { lat, lng, radius, type } = req.query;
+      
+      if (!lat || !lng) {
+        return res.status(400).json({ message: 'Latitude and longitude are required' });
+      }
+
+      const latitude = parseFloat(lat as string);
+      const longitude = parseFloat(lng as string);
+      const searchRadius = radius ? parseInt(radius as string) : 1000;
+
+      if (isNaN(latitude) || isNaN(longitude)) {
+        return res.status(400).json({ message: 'Invalid coordinates' });
+      }
+
+      const businesses = await googlePlacesService.findNearbyBusinesses(
+        latitude,
+        longitude,
+        searchRadius,
+        type as string
+      );
+
+      res.json({
+        businesses,
+        count: businesses.length,
+        location: { lat: latitude, lng: longitude },
+        radius: searchRadius
+      });
+    } catch (error: any) {
+      console.error('Nearby business search error:', error);
+      res.status(500).json({ message: 'Failed to find nearby businesses' });
+    }
+  });
+
+  // Enhanced business creation with Google Places integration
+  app.post('/api/businesses/from-place', async (req, res) => {
+    try {
+      const { placeId, email, additionalData } = req.body;
+      
+      if (!placeId || !email) {
+        return res.status(400).json({ message: 'Place ID and email are required' });
+      }
+
+      // Get business details from Google Places
+      const placeDetails = await googlePlacesService.getPlaceDetails(placeId);
+      
+      if (!placeDetails) {
+        return res.status(404).json({ message: 'Business not found in Google Places' });
+      }
+
+      // Create business with Google Places data
+      const businessData = {
+        name: placeDetails.name,
+        email,
+        serviceTypes: placeDetails.types,
+        googleReviewUrl: placeDetails.googleReviewUrl,
+        ...additionalData // Allow override of specific fields
+      };
+
+      const business = await storage.createBusiness(businessData);
+      
+      res.status(201).json({
+        business,
+        googlePlaceData: placeDetails
+      });
+    } catch (error: any) {
+      console.error('Create business from place error:', error);
+      res.status(500).json({ message: 'Failed to create business from Google Place' });
     }
   });
 
