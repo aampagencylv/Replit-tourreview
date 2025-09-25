@@ -19,6 +19,7 @@ import {
 import { sendTestimonialNotification, sendTestimonialRequest } from "./services/resend";
 import { dataForSEOService } from "./services/dataforseo";
 import { googlePlacesService, type BusinessSearchResult } from "./services/google-places";
+import { googleMyBusinessService } from "./services/googleMyBusiness";
 
 // Configure multer for file uploads
 const uploadStorage = multer.diskStorage({
@@ -1372,6 +1373,249 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Create business from place error:', error);
       res.status(500).json({ message: 'Failed to create business from Google Place' });
+    }
+  });
+
+  // Google OAuth and My Business API routes
+  
+  // Start Google OAuth flow for a business
+  app.post('/api/businesses/:businessId/connect-google', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      
+      // Verify business exists
+      const business = await storage.getBusiness(businessId);
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // Check if Google My Business service is configured
+      if (!googleMyBusinessService.isConfigured()) {
+        return res.status(503).json({ 
+          message: 'Google My Business integration not configured. Please contact support.' 
+        });
+      }
+
+      // Generate OAuth state for security with server-side persistence
+      const nonce = Math.random().toString(36).substring(2);
+      const state = googleMyBusinessService.generateOAuthState(businessId);
+      
+      // Store state server-side for CSRF protection
+      await storage.storeOAuthState(state, businessId, nonce);
+      
+      // Get OAuth authorization URL
+      const authUrl = googleMyBusinessService.getAuthorizationUrl(state);
+      
+      res.json({
+        authUrl,
+        state, // Frontend can use this to verify the callback
+        message: 'Please authorize access to your Google Business Profile'
+      });
+    } catch (error: any) {
+      console.error('Google OAuth initiation error:', error);
+      res.status(500).json({ message: 'Failed to initiate Google authorization' });
+    }
+  });
+
+  // Handle Google OAuth callback
+  app.get('/api/auth/google/callback', async (req, res) => {
+    try {
+      const { code, state, error } = req.query;
+      
+      if (error) {
+        return res.redirect(`/dashboard?error=oauth_denied&message=${encodeURIComponent(error as string)}`);
+      }
+
+      if (!code || !state) {
+        return res.redirect('/dashboard?error=oauth_invalid&message=Missing+authorization+code+or+state');
+      }
+
+      // Parse and validate state with server-side verification
+      const clientStateData = googleMyBusinessService.parseOAuthState(state as string);
+      const serverStateData = await storage.verifyAndConsumeOAuthState(state as string);
+      
+      if (!clientStateData || !serverStateData || clientStateData.businessId !== serverStateData.businessId) {
+        return res.redirect('/dashboard?error=oauth_invalid&message=Invalid+or+expired+state');
+      }
+
+      // Exchange code for tokens
+      const tokens = await googleMyBusinessService.exchangeCodeForTokens(code as string);
+      
+      // Get business to find Place ID
+      const business = await storage.getBusiness(serverStateData.businessId);
+      const placeId = business?.placeId;
+      
+      // Find Google Business account and location for this business
+      const locationData = placeId ? 
+        await googleMyBusinessService.findLocationByPlaceId(tokens.accessToken, placeId) : 
+        null;
+
+      // Store tokens
+      const expiresAt = new Date(Date.now() + tokens.expiresIn * 1000);
+      await storage.createGoogleOAuthToken({
+        businessId: serverStateData.businessId,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken || null,
+        expiresAt,
+        accountId: locationData?.accountId || null,
+        locationId: locationData?.locationId || null,
+        scope: 'https://www.googleapis.com/auth/business.manage'
+      });
+
+      res.redirect(`/dashboard?success=google_connected&business=${serverStateData.businessId}`);
+    } catch (error: any) {
+      console.error('Google OAuth callback error:', error);
+      res.redirect(`/dashboard?error=oauth_failed&message=${encodeURIComponent(error.message)}`);
+    }
+  });
+
+  // Reply to a Google review
+  app.post('/api/businesses/:businessId/reviews/:reviewId/reply', async (req, res) => {
+    try {
+      const { businessId, reviewId } = req.params;
+      const { replyText } = req.body;
+      
+      if (!replyText || replyText.trim().length === 0) {
+        return res.status(400).json({ message: 'Reply text is required' });
+      }
+
+      // Get valid access token (with automatic refresh)
+      const accessToken = await googleMyBusinessService.getValidAccessToken(businessId, storage);
+      if (!accessToken) {
+        return res.status(403).json({ 
+          message: 'Google My Business not connected or authorization expired. Please connect your Google account.' 
+        });
+      }
+
+      // Get the stored token info for account/location data
+      const token = await storage.getGoogleOAuthToken(businessId);
+      if (!token) {
+        return res.status(403).json({ 
+          message: 'Google My Business token not found. Please reconnect your Google account.' 
+        });
+      }
+
+      // If account/location data is missing, try to resolve it
+      let { accountId, locationId } = token;
+      if (!accountId || !locationId) {
+        const business = await storage.getBusiness(businessId);
+        if (business?.placeId) {
+          console.log(`Resolving location data for business ${businessId} with Place ID ${business.placeId}`);
+          const locationData = await googleMyBusinessService.findLocationByPlaceId(accessToken, business.placeId);
+          if (locationData) {
+            // Update the token with discovered location data
+            await storage.updateGoogleOAuthToken(businessId, {
+              accountId: locationData.accountId,
+              locationId: locationData.locationId
+            });
+            accountId = locationData.accountId;
+            locationId = locationData.locationId;
+          }
+        }
+      }
+
+      // Validate required location data
+      if (!accountId || !locationId) {
+        return res.status(400).json({ 
+          message: 'Google Business location not properly configured. Please reconnect your Google account or ensure your business has a Google Business Profile.' 
+        });
+      }
+
+      // Reply to the review
+      console.log(`Replying to review ${reviewId} for business ${businessId}`);
+      const success = await googleMyBusinessService.replyToReview(
+        accessToken,
+        accountId,
+        locationId,
+        reviewId,
+        replyText.trim()
+      );
+      
+      console.log(`Review reply ${success ? 'successful' : 'failed'} for review ${reviewId}`);
+
+      if (success) {
+        // Find and update the review in our database with the response
+        const reviews = await storage.getExternalReviewsByBusiness(businessId);
+        const review = reviews.find(r => r.sourceReviewId === reviewId);
+        
+        if (review) {
+          await storage.updateExternalReview(review.id, {
+            response: replyText.trim(),
+            responseDate: new Date()
+          });
+        }
+
+        res.json({ 
+          success: true, 
+          message: 'Reply posted successfully',
+          replyText: replyText.trim(),
+          responseDate: new Date()
+        });
+      } else {
+        res.status(500).json({ 
+          message: 'Failed to post reply. Please try again or check your Google Business permissions.' 
+        });
+      }
+    } catch (error: any) {
+      console.error('Google review reply error:', error);
+      res.status(500).json({ message: 'Failed to reply to review' });
+    }
+  });
+
+  // Get Google Business connection status
+  app.get('/api/businesses/:businessId/google-status', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      
+      const token = await storage.getGoogleOAuthToken(businessId);
+      const business = await storage.getBusiness(businessId);
+      
+      if (!token) {
+        return res.json({
+          connected: false,
+          message: 'Google My Business not connected',
+          canConnect: googleMyBusinessService.isConfigured()
+        });
+      }
+
+      const isExpired = token.expiresAt < new Date();
+      const canRefresh = !isExpired || !!token.refreshToken;
+      
+      res.json({
+        connected: true,
+        isExpired,
+        canRefresh,
+        hasLocation: !!(token.accountId && token.locationId),
+        expiresAt: token.expiresAt,
+        scope: token.scope,
+        businessManagementUrl: googleMyBusinessService.getBusinessManagementUrl(token.locationId || undefined)
+      });
+    } catch (error: any) {
+      console.error('Google status check error:', error);
+      res.status(500).json({ message: 'Failed to check Google connection status' });
+    }
+  });
+
+  // Disconnect Google My Business
+  app.delete('/api/businesses/:businessId/disconnect-google', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      
+      const success = await storage.deleteGoogleOAuthToken(businessId);
+      
+      if (success) {
+        res.json({ 
+          success: true, 
+          message: 'Google My Business disconnected successfully' 
+        });
+      } else {
+        res.status(404).json({ 
+          message: 'No Google connection found for this business' 
+        });
+      }
+    } catch (error: any) {
+      console.error('Google disconnect error:', error);
+      res.status(500).json({ message: 'Failed to disconnect Google My Business' });
     }
   });
 

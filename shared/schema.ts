@@ -166,6 +166,20 @@ export const reviewSyncJobs = pgTable("review_sync_jobs", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// Google OAuth tokens storage for businesses
+export const googleOAuthTokens = pgTable("google_oauth_tokens", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  accessToken: text("access_token").notNull(),
+  refreshToken: text("refresh_token"),
+  expiresAt: timestamp("expires_at").notNull(),
+  accountId: text("account_id"), // Google Business account ID
+  locationId: text("location_id"), // Google Business location ID
+  scope: text("scope").notNull(), // OAuth scopes granted
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
 export const insertBusinessSchema = createInsertSchema(businesses).omit({
   id: true,
   createdAt: true,
@@ -226,6 +240,12 @@ export const insertReviewSyncJobSchema = createInsertSchema(reviewSyncJobs).omit
   createdAt: true,
 });
 
+export const insertGoogleOAuthTokenSchema = createInsertSchema(googleOAuthTokens).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export type Business = typeof businesses.$inferSelect;
 export type InsertBusiness = z.infer<typeof insertBusinessSchema>;
 export type Campaign = typeof campaigns.$inferSelect;
@@ -246,3 +266,5 @@ export type TestimonialRequest = typeof testimonialRequests.$inferSelect;
 export type InsertTestimonialRequest = z.infer<typeof insertTestimonialRequestSchema>;
 export type AutomationSchedule = typeof automationSchedules.$inferSelect;
 export type InsertAutomationSchedule = z.infer<typeof insertAutomationScheduleSchema>;
+export type GoogleOAuthToken = typeof googleOAuthTokens.$inferSelect;
+export type InsertGoogleOAuthToken = z.infer<typeof insertGoogleOAuthTokenSchema>;

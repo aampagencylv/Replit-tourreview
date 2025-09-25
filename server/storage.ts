@@ -9,8 +9,9 @@ import {
   type ExternalReview, type InsertExternalReview,
   type ReviewWidget, type InsertReviewWidget,
   type ReviewSyncJob, type InsertReviewSyncJob,
+  type GoogleOAuthToken, type InsertGoogleOAuthToken,
   businesses, campaigns, testimonials, thankYouVideos, contacts, testimonialRequests, automationSchedules,
-  externalReviews, reviewWidgets, reviewSyncJobs
+  externalReviews, reviewWidgets, reviewSyncJobs, googleOAuthTokens
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { drizzle } from "drizzle-orm/neon-http";
@@ -87,6 +88,17 @@ export interface IStorage {
   getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]>;
   createReviewSyncJob(job: InsertReviewSyncJob): Promise<ReviewSyncJob>;
   updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined>;
+  
+  // Google OAuth Token methods
+  getGoogleOAuthToken(businessId: string): Promise<GoogleOAuthToken | undefined>;
+  createGoogleOAuthToken(token: InsertGoogleOAuthToken): Promise<GoogleOAuthToken>;
+  updateGoogleOAuthToken(businessId: string, updates: Partial<GoogleOAuthToken>): Promise<GoogleOAuthToken | undefined>;
+  deleteGoogleOAuthToken(businessId: string): Promise<boolean>;
+  
+  // OAuth state management for CSRF protection
+  storeOAuthState(state: string, businessId: string, nonce: string): Promise<void>;
+  verifyAndConsumeOAuthState(state: string): Promise<{ businessId: string; nonce: string } | null>;
+  cleanupExpiredOAuthStates(): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -293,6 +305,8 @@ export class MemStorage implements IStorage {
   private externalReviews: Map<string, ExternalReview>;
   private reviewWidgets: Map<string, ReviewWidget>;
   private reviewSyncJobs: Map<string, ReviewSyncJob>;
+  private googleOAuthTokens: Map<string, GoogleOAuthToken>;
+  private oauthStates: Map<string, { businessId: string; timestamp: number; nonce: string }>;
 
   constructor() {
     this.businesses = new Map();
@@ -305,6 +319,8 @@ export class MemStorage implements IStorage {
     this.externalReviews = new Map();
     this.reviewWidgets = new Map();
     this.reviewSyncJobs = new Map();
+    this.googleOAuthTokens = new Map();
+    this.oauthStates = new Map();
   }
 
   // Business methods
@@ -784,6 +800,75 @@ export class MemStorage implements IStorage {
     const updatedJob = { ...job, ...updates };
     this.reviewSyncJobs.set(id, updatedJob);
     return updatedJob;
+  }
+
+  // Google OAuth Token methods
+  async getGoogleOAuthToken(businessId: string): Promise<GoogleOAuthToken | undefined> {
+    return this.googleOAuthTokens.get(businessId);
+  }
+
+  async createGoogleOAuthToken(insertToken: InsertGoogleOAuthToken): Promise<GoogleOAuthToken> {
+    const id = randomUUID();
+    const token: GoogleOAuthToken = {
+      id,
+      businessId: insertToken.businessId,
+      accessToken: insertToken.accessToken,
+      refreshToken: insertToken.refreshToken || null,
+      expiresAt: insertToken.expiresAt,
+      accountId: insertToken.accountId || null,
+      locationId: insertToken.locationId || null,
+      scope: insertToken.scope,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.googleOAuthTokens.set(insertToken.businessId, token);
+    return token;
+  }
+
+  async updateGoogleOAuthToken(businessId: string, updates: Partial<GoogleOAuthToken>): Promise<GoogleOAuthToken | undefined> {
+    const token = this.googleOAuthTokens.get(businessId);
+    if (!token) return undefined;
+    
+    const updatedToken = { ...token, ...updates, updatedAt: new Date() };
+    this.googleOAuthTokens.set(businessId, updatedToken);
+    return updatedToken;
+  }
+
+  async deleteGoogleOAuthToken(businessId: string): Promise<boolean> {
+    return this.googleOAuthTokens.delete(businessId);
+  }
+
+  // OAuth state management for CSRF protection
+  async storeOAuthState(state: string, businessId: string, nonce: string): Promise<void> {
+    this.oauthStates.set(state, {
+      businessId,
+      timestamp: Date.now(),
+      nonce
+    });
+  }
+
+  async verifyAndConsumeOAuthState(state: string): Promise<{ businessId: string; nonce: string } | null> {
+    const stateData = this.oauthStates.get(state);
+    if (!stateData) return null;
+
+    // Check if state is older than 10 minutes
+    if (Date.now() - stateData.timestamp > 10 * 60 * 1000) {
+      this.oauthStates.delete(state);
+      return null;
+    }
+
+    // Consume state (single use)
+    this.oauthStates.delete(state);
+    return stateData;
+  }
+
+  async cleanupExpiredOAuthStates(): Promise<void> {
+    const now = Date.now();
+    for (const [state, data] of this.oauthStates.entries()) {
+      if (now - data.timestamp > 10 * 60 * 1000) {
+        this.oauthStates.delete(state);
+      }
+    }
   }
 }
 
