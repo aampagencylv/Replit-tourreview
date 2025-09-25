@@ -292,6 +292,144 @@ export class DatabaseStorage implements IStorage {
     const result = await this.db.delete(automationSchedules).where(eq(automationSchedules.id, id));
     return result.rowCount > 0;
   }
+
+  // External Review methods
+  async getExternalReview(id: string): Promise<ExternalReview | undefined> {
+    const result = await this.db.select().from(externalReviews).where(eq(externalReviews.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getExternalReviewsByBusiness(businessId: string, limit?: number, offset?: number): Promise<ExternalReview[]> {
+    let query = this.db.select().from(externalReviews)
+      .where(eq(externalReviews.businessId, businessId))
+      .orderBy(sql`${externalReviews.reviewDate} DESC`);
+    
+    if (limit) {
+      query = query.limit(limit);
+    }
+    if (offset) {
+      query = query.offset(offset);
+    }
+    
+    return await query;
+  }
+
+  async getExternalReviewsBySource(businessId: string, source: string): Promise<ExternalReview[]> {
+    return await this.db.select().from(externalReviews)
+      .where(and(eq(externalReviews.businessId, businessId), eq(externalReviews.source, source)));
+  }
+
+  async createExternalReview(insertReview: InsertExternalReview): Promise<ExternalReview> {
+    const result = await this.db.insert(externalReviews).values(insertReview).returning();
+    return result[0];
+  }
+
+  async updateExternalReview(id: string, updates: Partial<ExternalReview>): Promise<ExternalReview | undefined> {
+    const result = await this.db.update(externalReviews).set(updates).where(eq(externalReviews.id, id)).returning();
+    return result[0];
+  }
+
+  async deleteExternalReview(id: string): Promise<boolean> {
+    const result = await this.db.delete(externalReviews).where(eq(externalReviews.id, id));
+    return result.rowCount > 0;
+  }
+
+  async bulkCreateExternalReviews(reviews: InsertExternalReview[]): Promise<ExternalReview[]> {
+    if (reviews.length === 0) return [];
+    const result = await this.db.insert(externalReviews)
+      .values(reviews)
+      .onConflictDoUpdate({
+        target: [externalReviews.businessId, externalReviews.source, externalReviews.sourceReviewId],
+        set: {
+          lastSyncedAt: sql`NOW()`,
+          updatedAt: sql`NOW()`
+        }
+      })
+      .returning();
+    return result;
+  }
+
+  async getExternalReviewsCount(businessId: string): Promise<number> {
+    const result = await this.db.select({ count: sql`count(*)`.mapWith(Number) })
+      .from(externalReviews)
+      .where(eq(externalReviews.businessId, businessId));
+    return result[0].count;
+  }
+
+  async getRecentExternalReviews(businessId: string, limit: number = 10): Promise<ExternalReview[]> {
+    return await this.db.select().from(externalReviews)
+      .where(eq(externalReviews.businessId, businessId))
+      .orderBy(sql`${externalReviews.reviewDate} DESC`)
+      .limit(limit);
+  }
+
+  // Additional methods required by IStorage interface (stubs for now)
+  async getReviewWidget(id: string): Promise<ReviewWidget | undefined> {
+    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+  }
+
+  async getReviewWidgetsByBusiness(businessId: string): Promise<ReviewWidget[]> {
+    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+  }
+
+  async createReviewWidget(widget: InsertReviewWidget): Promise<ReviewWidget> {
+    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+  }
+
+  async updateReviewWidget(id: string, updates: Partial<ReviewWidget>): Promise<ReviewWidget | undefined> {
+    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+  }
+
+  async deleteReviewWidget(id: string): Promise<boolean> {
+    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+  }
+
+  async getReviewSyncJob(id: string): Promise<ReviewSyncJob | undefined> {
+    const result = await this.db.select().from(reviewSyncJobs).where(eq(reviewSyncJobs.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]> {
+    return await this.db.select().from(reviewSyncJobs).where(eq(reviewSyncJobs.businessId, businessId));
+  }
+
+  async createReviewSyncJob(insertJob: InsertReviewSyncJob): Promise<ReviewSyncJob> {
+    const result = await this.db.insert(reviewSyncJobs).values(insertJob).returning();
+    return result[0];
+  }
+
+  async updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined> {
+    const result = await this.db.update(reviewSyncJobs).set(updates).where(eq(reviewSyncJobs.id, id)).returning();
+    return result[0];
+  }
+
+  async getGoogleOAuthToken(businessId: string): Promise<GoogleOAuthToken | undefined> {
+    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+  }
+
+  async createGoogleOAuthToken(token: InsertGoogleOAuthToken): Promise<GoogleOAuthToken> {
+    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+  }
+
+  async updateGoogleOAuthToken(businessId: string, updates: Partial<GoogleOAuthToken>): Promise<GoogleOAuthToken | undefined> {
+    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+  }
+
+  async deleteGoogleOAuthToken(businessId: string): Promise<boolean> {
+    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+  }
+
+  async storeOAuthState(state: string, businessId: string, nonce: string): Promise<void> {
+    throw new Error("OAuth state methods not implemented in DatabaseStorage yet");
+  }
+
+  async verifyAndConsumeOAuthState(state: string): Promise<{ businessId: string; nonce: string } | null> {
+    throw new Error("OAuth state methods not implemented in DatabaseStorage yet");
+  }
+
+  async cleanupExpiredOAuthStates(): Promise<void> {
+    throw new Error("OAuth state methods not implemented in DatabaseStorage yet");
+  }
 }
 
 export class MemStorage implements IStorage {
@@ -1036,4 +1174,4 @@ class InitializedMemStorage extends MemStorage {
   }
 }
 
-export const storage = new InitializedMemStorage();
+export const storage = new DatabaseStorage();

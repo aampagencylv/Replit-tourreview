@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, boolean, integer } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, boolean, integer, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -133,7 +133,10 @@ export const externalReviews = pgTable("external_reviews", {
   lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
-});
+}, (table) => ({
+  // Unique constraint to prevent duplicate reviews from same source
+  businessSourceReview: uniqueIndex("business_source_review_unique").on(table.businessId, table.source, table.sourceReviewId),
+}));
 
 // Review widgets for embedding on websites
 export const reviewWidgets = pgTable("review_widgets", {
