@@ -580,7 +580,14 @@ export class DataForSEOService {
       
       // Step 3: Create webhook tasks for each chunk
       const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
-      const postbackUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
+      const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
+      const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
+      
+      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
+        throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook-based sync in production');
+      }
+      
+      const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
       const tasks: any[] = [];
       
       for (const chunk of chunks) {

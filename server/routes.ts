@@ -1782,6 +1782,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       console.log('📨 DataForSEO Postback received');
       
+      // Simple authentication via query parameter
+      const webhookSecret = req.query.secret as string;
+      const expectedSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
+      
+      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
+        console.log('🚫 DATAFORSEO_WEBHOOK_SECRET not configured for production');
+        return res.status(500).json({ error: 'Webhook secret not configured' });
+      }
+      
+      if (!webhookSecret || webhookSecret !== expectedSecret) {
+        console.log('🚫 Unauthorized webhook request - invalid or missing secret');
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      
       // Handle gzip decompression (DataForSEO sends compressed payloads)
       let rawBody: Buffer;
       const contentEncoding = req.headers['content-encoding'];
