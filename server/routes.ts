@@ -1786,7 +1786,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // DataForSEO Webhook Endpoint - Receives postback results for large review imports
-  app.post('/api/dataforseo/postback', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
+  app.post('/api/dataforseo/postback', express.raw({ type: '*/*', limit: '200mb' }), async (req, res) => {
     try {
       console.log('📨 DataForSEO Postback received');
       
