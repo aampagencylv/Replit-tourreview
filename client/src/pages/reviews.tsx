@@ -7,8 +7,11 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { 
   Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
-  Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code
+  Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code,
+  ArrowLeft, Bell
 } from 'lucide-react';
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Link } from 'wouter';
 import { queryClient, apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
 import ReviewWidgetGenerator from '@/components/review-widget-generator';
@@ -114,9 +117,47 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    <div className="min-h-screen bg-background text-foreground">
+      {/* Header Navigation */}
+      <header className="border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50">
+        <div className="container mx-auto px-4 h-16">
+          <div className="flex items-center justify-between h-full">
+            <div className="flex items-center space-x-4">
+              <Link href="/" className="flex items-center space-x-2 hover:text-primary transition-colors" data-testid="link-back-to-dashboard">
+                <ArrowLeft className="h-5 w-5" />
+                <span className="font-medium">Back to Dashboard</span>
+              </Link>
+            </div>
+            
+            <nav className="hidden md:flex items-center space-x-8">
+              <Link href="/" className="text-muted-foreground hover:text-primary transition-colors">Dashboard</Link>
+              <Link href="/reviews" className="text-foreground hover:text-primary transition-colors">Reviews</Link>
+              <a href="/contacts" className="text-muted-foreground hover:text-primary transition-colors">Contacts</a>
+              <a href="/test-business-search" className="text-muted-foreground hover:text-primary transition-colors">Test API</a>
+              <a href="#" className="text-muted-foreground hover:text-primary transition-colors">Analytics</a>
+              <a href="/settings" className="text-muted-foreground hover:text-primary transition-colors">Settings</a>
+            </nav>
+
+            <div className="flex items-center space-x-4">
+              <Button variant="ghost" size="sm">
+                <Bell className="h-4 w-4" />
+              </Button>
+              <div className="flex items-center space-x-2">
+                <Avatar className="h-8 w-8">
+                  <AvatarImage src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?ixlib=rb-4.0.3&auto=format&fit=crop&w=40&h=40" />
+                  <AvatarFallback>JD</AvatarFallback>
+                </Avatar>
+                <span className="text-sm font-medium text-foreground">John Doe</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="container mx-auto px-4 py-8">
+        <div className="space-y-6">
+          {/* Page Header */}
+          <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Reviews</h1>
           <p className="text-gray-600 dark:text-gray-400">
@@ -415,6 +456,8 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
           <ReviewWidgetGenerator businessId={businessId} />
         </TabsContent>
       </Tabs>
+        </div>
+      </main>
     </div>
   );
 }

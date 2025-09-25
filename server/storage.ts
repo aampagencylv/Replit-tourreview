@@ -330,6 +330,13 @@ export class MemStorage implements IStorage {
       tripadvisorReviewUrl: insertBusiness.tripadvisorReviewUrl ?? null,
       ratingThreshold: insertBusiness.ratingThreshold ?? 4,
       ratingStyle: insertBusiness.ratingStyle ?? 'emoji',
+      // Initialize tracking fields
+      placeId: insertBusiness.placeId ?? null,
+      googleReviewCount: insertBusiness.googleReviewCount ?? 0,
+      tripadvisorReviewCount: insertBusiness.tripadvisorReviewCount ?? 0,
+      lastSyncDate: insertBusiness.lastSyncDate ?? null,
+      lastGoogleSyncCount: insertBusiness.lastGoogleSyncCount ?? 0,
+      lastTripAdvisorSyncCount: insertBusiness.lastTripAdvisorSyncCount ?? 0,
       createdAt: new Date(),
     };
     this.businesses.set(id, business);
@@ -719,6 +726,13 @@ class InitializedMemStorage extends MemStorage {
       tripadvisorReviewUrl: 'https://www.tripadvisor.com/UserReviewEdit-g45963-d14068149-Vegas_Jeep_Tours-Las_Vegas_Nevada.html',
       ratingThreshold: 4,
       ratingStyle: 'emoji',
+      // Initialize tracking fields for demo business
+      placeId: null,
+      googleReviewCount: 0,
+      tripadvisorReviewCount: 0,
+      lastSyncDate: null,
+      lastGoogleSyncCount: 0,
+      lastTripAdvisorSyncCount: 0,
       createdAt: new Date(),
     };
 
