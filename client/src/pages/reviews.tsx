@@ -51,7 +51,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
 
   const syncReviewsMutation = useMutation({
     mutationFn: async (source: string) => {
-      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews`, { source });
+      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });

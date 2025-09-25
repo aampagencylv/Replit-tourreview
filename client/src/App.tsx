@@ -55,6 +55,11 @@ function Router() {
           <ReviewsPage businessId={params.businessId} />
         </MainNavigation>
       )} />
+      <Route path="/businesses/:businessId/reviews" component={({ params }) => (
+        <MainNavigation businessId={params.businessId}>
+          <ReviewsPage businessId={params.businessId} />
+        </MainNavigation>
+      )} />
       <Route path="/settings" component={() => (
         <MainNavigation businessId={selectedBusinessId}>
           <SettingsPage businessId={selectedBusinessId} />

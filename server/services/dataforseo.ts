@@ -59,22 +59,73 @@ export class DataForSEOService {
     return this.getGoogleReviewsBatch(businessId, businessName, placeId, location, 10);
   }
 
-  // Batch processing: Get reviews in configurable chunks  
+  // CORRECT DataForSEO two-step flow: my_business_info first, then reviews with data_id
   async getGoogleReviewsBatch(businessId: string, businessName: string, placeId?: string, location: string = 'United States', depth: number = 20): Promise<InsertExternalReview[]> {
     try {
-      console.log(`Fetching ${depth} Google reviews for: ${businessName} (Place ID: ${placeId})`);
+      console.log(`🔍 STEP 1: Getting business info for: ${businessName} (Place ID: ${placeId})`);
       
-      // Use task-based approach with configurable depth
-      const taskData = [{
+      // STEP 1: Get business info first to get data_id/reviews_link 
+      const businessInfoData = [{
         location_name: location,
         language_name: 'English',
-        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
-        depth: depth, // Configurable batch size
+        ...(placeId ? { place_id: placeId } : { keyword: businessName })
+      }];
+
+      console.log(`Posting my_business_info task:`, JSON.stringify(businessInfoData, null, 2));
+      const businessInfoResponse = await this.makeRequest('business_data/google/my_business_info/task_post', businessInfoData);
+      
+      if (!businessInfoResponse.tasks?.[0]?.id) {
+        console.log('❌ Failed to create my_business_info task');
+        return [];
+      }
+
+      const businessInfoTaskId = businessInfoResponse.tasks[0].id;
+      console.log(`✅ Created business info task ID: ${businessInfoTaskId}, waiting for completion...`);
+      
+      // Wait for business info task to complete
+      let businessInfo = null;
+      for (let attempts = 1; attempts <= 20; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        
+        try {
+          const businessInfoResults = await this.makeGetRequest(`business_data/google/my_business_info/task_get/${businessInfoTaskId}`);
+          const task = businessInfoResults.tasks?.[0];
+          
+          if (task?.status_code === 20000 && task?.result) {
+            businessInfo = task.result[0]?.items?.[0];
+            if (businessInfo) {
+              console.log(`✅ Business info retrieved: data_id=${businessInfo.data_id}, reviews_link exists=${!!businessInfo.reviews_link}`);
+              break;
+            }
+          }
+          
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
+            console.log(`❌ Business info task failed with status ${task.status_code}: ${task.status_message}`);
+            return [];
+          }
+          
+          console.log(`⏳ Business info attempt ${attempts}: status ${task?.status_code || 'pending'}`);
+        } catch (error) {
+          console.log(`❌ Business info attempt ${attempts} error:`, error);
+        }
+      }
+      
+      if (!businessInfo || !businessInfo.data_id) {
+        console.log(`❌ Could not get business info data_id for ${businessName}`);
+        return [];
+      }
+
+      console.log(`🔍 STEP 2: Getting reviews using data_id: ${businessInfo.data_id}`);
+      
+      // STEP 2: Get reviews using the data_id from step 1
+      const reviewsTaskData = [{
+        data_id: businessInfo.data_id,
+        depth: depth,
         sort_by: 'newest'
       }];
 
-      console.log(`Posting Google Reviews task with depth ${depth}:`, JSON.stringify(taskData, null, 2));
-      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', taskData);
+      console.log(`Posting reviews task with data_id and depth ${depth}:`, JSON.stringify(reviewsTaskData, null, 2));
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', reviewsTaskData);
       
       if (!taskResponse.tasks?.[0]?.id) {
         console.log('Failed to create Google Reviews task');
@@ -171,8 +222,9 @@ export class DataForSEOService {
 
     const result = await response.json();
     
-    if (result.status_code !== 20000) {
-      throw new Error(`DataForSEO error: ${result.status_message}`);
+    // Accept both 20000 (success) and 20100 (created) for task_post operations
+    if (result.status_code !== 20000 && result.status_code !== 20100) {
+      throw new Error(`DataForSEO error: ${result.status_code} - ${result.status_message}`);
     }
 
     return result;
@@ -195,8 +247,10 @@ export class DataForSEOService {
 
     const result = await response.json();
     
+    // GET requests should only succeed with 20000
     if (result.status_code !== 20000) {
-      throw new Error(`DataForSEO error: ${result.status_message}`);
+      console.log(`DataForSEO GET error details:`, JSON.stringify(result, null, 2));
+      throw new Error(`DataForSEO error: ${result.status_code} - ${result.status_message}`);
     }
 
     return result;
@@ -273,8 +327,12 @@ export class DataForSEOService {
           const batchReviews = await this.getGoogleReviewsBatch(businessId, businessName, placeId, location, batchSize);
           console.log(`✅ Batch ${batchNumber} completed: ${batchReviews.length} reviews`);
           
-          // Save batch to storage here (would integrate with storage service)
-          // await storage.bulkUpsertExternalReviews(batchReviews);
+          // CRITICAL FIX: Actually save reviews to database!
+          if (batchReviews.length > 0) {
+            const { storage } = await import('../storage');
+            await storage.bulkCreateExternalReviews(batchReviews);
+            console.log(`💾 Saved ${batchReviews.length} reviews to database`);
+          }
           
           // Small delay between batches to be respectful to APIs
           if (batchNumber < numberOfBatches) {
@@ -476,7 +534,7 @@ export class DataForSEOService {
         console.log(`📦 Processing batch ${batchNum}/${batches} (${currentBatchSize} reviews)`);
         
         try {
-          const batchReviews = await this.getGoogleReviewsBatchWithRetry(
+          const batchReviews = await this.getGoogleReviewsBatch(
             businessId, 
             businessName, 
             placeId, 

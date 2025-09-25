@@ -761,7 +761,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Comprehensive sync - Background processing for all reviews
   app.post('/api/businesses/:businessId/sync-reviews/comprehensive', async (req, res) => {
     try {
+      console.log('Comprehensive sync request body:', JSON.stringify(req.body, null, 2));
       const { source } = req.body;
+      
+      // Validate required source parameter
+      if (!source) {
+        console.log('❌ Missing source parameter in comprehensive sync request');
+        return res.status(400).json({ message: 'Missing required parameter: source' });
+      }
+      
+      if (!['google', 'tripadvisor'].includes(source)) {
+        console.log(`❌ Invalid source parameter: ${source}`);
+        return res.status(400).json({ message: 'Source must be either "google" or "tripadvisor"' });
+      }
+      
       const business = await storage.getBusiness(req.params.businessId);
       
       if (!business) {
