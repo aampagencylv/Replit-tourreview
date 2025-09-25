@@ -642,6 +642,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Helper function to extract placeId from Google review URL
+  function extractPlaceIdFromGoogleUrl(googleReviewUrl: string): string | undefined {
+    try {
+      // Extract placeId from URLs like: https://g.page/r/CTGoKI6yd4tvEBM/review
+      // or https://search.google.com/local/writereview?placeid=ChIJcakwmpjFyIARBtuYd51dmG0
+      
+      if (googleReviewUrl.includes('placeid=')) {
+        const match = googleReviewUrl.match(/placeid=([^&]+)/);
+        return match ? match[1] : undefined;
+      }
+      
+      if (googleReviewUrl.includes('g.page/r/')) {
+        // For g.page URLs, we would need to resolve the redirect to get the placeId
+        // For now, return undefined and let the system work without enhanced features
+        return undefined;
+      }
+      
+      return undefined;
+    } catch (error) {
+      console.warn('Failed to extract placeId from Google URL:', error);
+      return undefined;
+    }
+  }
+
   // External Reviews routes
   app.get('/api/businesses/:businessId/external-reviews', async (req, res) => {
     try {
@@ -672,14 +696,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       try {
-        // Sync reviews from DataForSEO
+        // Sync reviews using hybrid DataForSEO + Google My Business system
+        console.log(`Starting hybrid review sync for ${business.name} from ${source}`);
+        
+        // Extract placeId from Google review URL if available
+        const placeId = business.googleReviewUrl ? 
+          extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
+        
         const reviewData = await dataForSEOService.syncBusinessReviews(
           req.params.businessId, 
           business.name, 
+          placeId, // Pass placeId for Google My Business integration
           [source]
         );
 
         const reviews = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+        
+        console.log(`Hybrid sync found ${reviews.length} ${source} reviews for ${business.name}`);
+        
+        if (source === 'google' && placeId) {
+          console.log(`Enhanced Google reviews with response URLs using placeId: ${placeId}`);
+        }
         let importedCount = 0;
 
         // Save reviews to database
@@ -703,7 +740,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         res.json({
           success: true,
           reviewsFound: reviews.length,
-          reviewsImported: importedCount
+          reviewsImported: importedCount,
+          source: source,
+          totalReviewsFound: reviewData.totalReviews || reviews.length
         });
       } catch (error: any) {
         // Update sync job with error
@@ -716,6 +755,68 @@ export async function registerRoutes(app: Express): Promise<Server> {
         throw error;
       }
     } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Respond to Google reviews using Google My Business API
+  app.post('/api/external-reviews/:reviewId/respond', async (req, res) => {
+    try {
+      const { responseText } = req.body;
+      const reviewId = req.params.reviewId;
+      
+      if (!responseText || responseText.trim().length === 0) {
+        return res.status(400).json({ message: 'Response text is required' });
+      }
+
+      // Get the review to extract placeId and source
+      const review = await storage.getExternalReview(reviewId);
+      if (!review) {
+        return res.status(404).json({ message: 'Review not found' });
+      }
+
+      if (review.source !== 'google') {
+        return res.status(400).json({ 
+          message: 'Review responses are currently only supported for Google reviews' 
+        });
+      }
+
+      // Extract placeId from review metadata
+      const metadata = JSON.parse(review.metadata || '{}');
+      const placeId = metadata.placeId;
+      
+      if (!placeId) {
+        return res.status(400).json({ 
+          message: 'Google Place ID not found for this review. Re-sync reviews to get response capabilities.' 
+        });
+      }
+
+      // Post response using Google My Business API
+      const success = await dataForSEOService.respondToGoogleReview(
+        placeId,
+        review.sourceReviewId,
+        responseText
+      );
+
+      if (success) {
+        // Update review with response
+        await storage.updateExternalReview(reviewId, {
+          response: responseText,
+          responseDate: new Date()
+        });
+
+        res.json({
+          success: true,
+          message: 'Response posted successfully to Google review'
+        });
+      } else {
+        res.status(500).json({
+          success: false, 
+          message: 'Failed to post response to Google. Please check your Google My Business API credentials.'
+        });
+      }
+    } catch (error: any) {
+      console.error('Error responding to review:', error);
       res.status(500).json({ message: error.message });
     }
   });

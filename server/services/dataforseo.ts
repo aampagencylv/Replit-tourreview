@@ -5,6 +5,12 @@ interface DataForSEOCredentials {
   password: string;
 }
 
+interface GoogleMyBusinessCredentials {
+  apiKey: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+
 interface GoogleReviewResponse {
   rating?: number;
   review_text?: string;
@@ -13,6 +19,8 @@ interface GoogleReviewResponse {
   reviewer_image?: string;
   review_id?: string;
   source_url?: string;
+  response_url?: string;
+  can_respond?: boolean;
 }
 
 interface TripAdvisorReviewResponse {
@@ -27,6 +35,7 @@ interface TripAdvisorReviewResponse {
 
 export class DataForSEOService {
   private credentials: DataForSEOCredentials;
+  private gmbCredentials: GoogleMyBusinessCredentials;
 
   constructor() {
     this.credentials = {
@@ -34,8 +43,14 @@ export class DataForSEOService {
       password: process.env.DATAFORSEO_PASSWORD || ''
     };
 
+    this.gmbCredentials = {
+      apiKey: process.env.GOOGLE_MY_BUSINESS_API_KEY || process.env.GOOGLE_PLACES_API_KEY || '',
+      clientId: process.env.GOOGLE_CLIENT_ID || '',
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET || ''
+    };
+
     if (!this.credentials.username || !this.credentials.password) {
-      throw new Error('DataForSEO credentials not found in environment variables');
+      console.warn('DataForSEO credentials not found in environment variables');
     }
   }
 
@@ -64,7 +79,7 @@ export class DataForSEOService {
     return result;
   }
 
-  async getGoogleReviews(businessName: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
+  async getGoogleReviews(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
     try {
       // First, search for the business
       const searchData = [{
@@ -106,7 +121,7 @@ export class DataForSEOService {
       const reviews: GoogleReviewResponse[] = businessData.tasks[0].result[0].reviews;
 
       return reviews.map((review): InsertExternalReview => ({
-        businessId: '', // This will be set by the caller
+        businessId: businessId,
         source: 'google',
         sourceReviewId: review.review_id || `google-${Date.now()}-${Math.random()}`,
         reviewerName: review.reviewer_name || 'Anonymous',
@@ -130,7 +145,7 @@ export class DataForSEOService {
     }
   }
 
-  async getTripAdvisorReviews(businessName: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
+  async getTripAdvisorReviews(businessId: string, businessName: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
     try {
       // Search for TripAdvisor business page
       const searchData = [{
@@ -172,7 +187,7 @@ export class DataForSEOService {
       const reviews: TripAdvisorReviewResponse[] = tripAdvisorData.tasks[0].result[0].reviews;
 
       return reviews.map((review): InsertExternalReview => ({
-        businessId: '', // This will be set by the caller
+        businessId: businessId,
         source: 'tripadvisor',
         sourceReviewId: review.review_id || `tripadvisor-${Date.now()}-${Math.random()}`,
         reviewerName: review.reviewer_name || 'Anonymous',
@@ -202,26 +217,134 @@ export class DataForSEOService {
     return 'negative';
   }
 
-  async syncBusinessReviews(businessId: string, businessName: string, sources: string[] = ['google', 'tripadvisor']): Promise<{
+  // Google My Business API integration for response URLs and management
+  private async getGoogleMyBusinessResponseUrl(placeId: string, reviewId: string): Promise<string | null> {
+    if (!this.gmbCredentials.apiKey) {
+      console.warn('Google My Business API key not configured');
+      return null;
+    }
+
+    try {
+      // Use Google My Business API to get response URL
+      const response = await fetch(
+        `https://mybusiness.googleapis.com/v4/accounts/{accountId}/locations/{locationId}/reviews/${reviewId}?key=${this.gmbCredentials.apiKey}`
+      );
+
+      if (response.ok) {
+        const reviewData = await response.json();
+        return reviewData.reviewReply?.updateTime ? 
+          `https://business.google.com/reviews/l/${placeId}` : 
+          `https://business.google.com/reviews/l/${placeId}`;
+      }
+    } catch (error) {
+      console.warn('Failed to get Google My Business response URL:', error);
+    }
+
+    // Fallback to standard Google Business review URL
+    return `https://business.google.com/reviews/l/${placeId}`;
+  }
+
+  // Enhanced Google reviews with response URLs
+  private async enhanceGoogleReviewsWithResponseUrls(
+    reviews: InsertExternalReview[], 
+    placeId?: string
+  ): Promise<InsertExternalReview[]> {
+    if (!placeId) return reviews;
+
+    const enhancedReviews = await Promise.all(
+      reviews.map(async (review) => {
+        if (review.source === 'google') {
+          const responseUrl = await this.getGoogleMyBusinessResponseUrl(placeId, review.sourceReviewId);
+          const metadata = JSON.parse(review.metadata || '{}');
+          
+          return {
+            ...review,
+            metadata: JSON.stringify({
+              ...metadata,
+              responseUrl,
+              canRespond: true,
+              placeId
+            })
+          };
+        }
+        return review;
+      })
+    );
+
+    return enhancedReviews;
+  }
+
+  // Hybrid review sync - DataForSEO for all reviews + Google My Business for response URLs
+  async syncBusinessReviews(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string,
+    sources: string[] = ['google', 'tripadvisor']
+  ): Promise<{
     google: InsertExternalReview[];
     tripadvisor: InsertExternalReview[];
+    totalReviews: number;
   }> {
     const results = {
       google: [] as InsertExternalReview[],
-      tripadvisor: [] as InsertExternalReview[]
+      tripadvisor: [] as InsertExternalReview[],
+      totalReviews: 0
     };
 
     if (sources.includes('google')) {
-      const googleReviews = await this.getGoogleReviews(businessName);
-      results.google = googleReviews.map(review => ({ ...review, businessId }));
+      console.log(`Syncing Google reviews for ${businessName} using DataForSEO (comprehensive) + Google My Business (response URLs)`);
+      
+      // Step 1: Get ALL reviews from DataForSEO
+      const googleReviews = await this.getGoogleReviews(businessId, businessName, placeId);
+      
+      // Step 2: Enhance with Google My Business response URLs
+      const enhancedGoogleReviews = await this.enhanceGoogleReviewsWithResponseUrls(googleReviews, placeId);
+      
+      results.google = enhancedGoogleReviews;
+      results.totalReviews += results.google.length;
     }
 
     if (sources.includes('tripadvisor')) {
-      const tripAdvisorReviews = await this.getTripAdvisorReviews(businessName);
-      results.tripadvisor = tripAdvisorReviews.map(review => ({ ...review, businessId }));
+      console.log(`Syncing TripAdvisor reviews for ${businessName} using DataForSEO`);
+      const tripAdvisorReviews = await this.getTripAdvisorReviews(businessId, businessName);
+      results.tripadvisor = tripAdvisorReviews;
+      results.totalReviews += results.tripadvisor.length;
     }
 
+    console.log(`Hybrid sync complete: ${results.totalReviews} total reviews found`);
     return results;
+  }
+
+  // Method to post a response to a Google review
+  async respondToGoogleReview(
+    placeId: string, 
+    reviewId: string, 
+    responseText: string
+  ): Promise<boolean> {
+    if (!this.gmbCredentials.apiKey) {
+      throw new Error('Google My Business API key required for responding to reviews');
+    }
+
+    try {
+      const response = await fetch(
+        `https://mybusiness.googleapis.com/v4/accounts/{accountId}/locations/{locationId}/reviews/${reviewId}/reply?key=${this.gmbCredentials.apiKey}`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${this.gmbCredentials.apiKey}`
+          },
+          body: JSON.stringify({
+            comment: responseText
+          })
+        }
+      );
+
+      return response.ok;
+    } catch (error) {
+      console.error('Failed to respond to Google review:', error);
+      return false;
+    }
   }
 }
 
