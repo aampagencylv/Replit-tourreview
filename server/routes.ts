@@ -807,12 +807,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let newReviews: any[] = [];
         if (source === 'google') {
           console.log('Starting reliable 20-review batch sync');
-          newReviews = await dataForSEOService.getGoogleReviewsWithRateLimit(
+          // INITIAL SETUP: Comprehensive sync to get ALL existing reviews for new accounts
+          console.log('COMPREHENSIVE SYNC: Getting all existing reviews for account setup');
+          newReviews = await dataForSEOService.getGoogleReviewsComprehensive(
             req.params.businessId, 
             business.name, 
             placeId,
             'United States',
-            300 // Total target, processed in 20-review batches
+            300 // Target all reviews for new account setup
           );
         } else if (source === 'tripadvisor') {
           console.log('Starting TripAdvisor sync');
@@ -877,6 +879,68 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error('Comprehensive sync error:', error);
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // DAILY MAINTENANCE: Light polling for new reviews (1 billing unit)
+  app.post('/api/businesses/:businessId/sync-reviews/daily', async (req, res) => {
+    try {
+      const business = await storage.getBusiness(req.params.businessId);
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+
+      console.log(`📅 DAILY MAINTENANCE: Checking for new reviews - ${business.name}`);
+      
+      const placeId = business.placeId || 
+        (business.googleReviewUrl ? extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined);
+
+      // DAILY POLL: Only 10 reviews = 1 billing unit
+      const newReviews = await dataForSEOService.getGoogleReviewsDaily(
+        req.params.businessId,
+        business.name,
+        placeId,
+        'United States'
+      );
+
+      console.log(`📅 Daily poll result: ${newReviews.length} reviews found`);
+      
+      // Filter out existing reviews (only keep genuinely new ones)
+      const existingReviews = await storage.getExternalReviewsByBusiness(req.params.businessId);
+      const existingIds = new Set(existingReviews.map((r: any) => r.sourceReviewId));
+      const trulyNewReviews = newReviews.filter(review => !existingIds.has(review.sourceReviewId));
+      
+      // Import only new reviews
+      let importedCount = 0;
+      if (trulyNewReviews.length > 0) {
+        await storage.bulkCreateExternalReviews(trulyNewReviews);
+        importedCount = trulyNewReviews.length;
+        console.log(`✅ Daily import: ${importedCount} new reviews saved`);
+      } else {
+        console.log(`👍 Daily check: No new reviews found`);
+      }
+
+      // Update business stats
+      const actualDbCount = await storage.getExternalReviewsCount(req.params.businessId);
+      await storage.updateBusiness(req.params.businessId, {
+        googleReviewCount: actualDbCount,
+        lastGoogleSyncCount: actualDbCount,
+        lastSyncDate: new Date()
+      });
+
+      res.json({
+        success: true,
+        syncType: 'daily',
+        source: 'google',
+        newReviewsFound: newReviews.length,
+        newReviewsImported: importedCount,
+        totalReviewsNow: actualDbCount,
+        cost: '1 billing unit'
+      });
+
+    } catch (error) {
+      console.error('Error in daily review sync:', error);
+      res.status(500).json({ message: 'Failed to sync reviews', error: error instanceof Error ? error.message : 'Unknown error' });
     }
   });
 

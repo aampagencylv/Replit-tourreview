@@ -59,72 +59,21 @@ export class DataForSEOService {
     return this.getGoogleReviewsBatch(businessId, businessName, placeId, location, 10);
   }
 
-  // CORRECT DataForSEO two-step flow: my_business_info first, then reviews with data_id
-  async getGoogleReviewsBatch(businessId: string, businessName: string, placeId?: string, location: string = 'United States', depth: number = 20): Promise<InsertExternalReview[]> {
+  // DataForSEO COST-OPTIMIZED: Always use multiples of 10 (billing units)
+  async getGoogleReviewsBatch(businessId: string, businessName: string, placeId?: string, location: string = 'United States', depth: number = 50): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🔍 STEP 1: Getting business info for: ${businessName} (Place ID: ${placeId})`);
+      console.log(`💰 DataForSEO COST-OPTIMIZED: ${depth} reviews (${depth/10} billing units) - ${businessName}`);
       
-      // STEP 1: Get business info first to get data_id/reviews_link 
-      const businessInfoData = [{
+      // COST-CONSCIOUS: Always use multiples of 10 to avoid paying for unused reviews
+      const reviewsTaskData = [{
         location_name: location,
         language_name: 'English',
-        ...(placeId ? { place_id: placeId } : { keyword: businessName })
-      }];
-
-      console.log(`Posting my_business_info task:`, JSON.stringify(businessInfoData, null, 2));
-      const businessInfoResponse = await this.makeRequest('business_data/google/my_business_info/task_post', businessInfoData);
-      
-      if (!businessInfoResponse.tasks?.[0]?.id) {
-        console.log('❌ Failed to create my_business_info task');
-        return [];
-      }
-
-      const businessInfoTaskId = businessInfoResponse.tasks[0].id;
-      console.log(`✅ Created business info task ID: ${businessInfoTaskId}, waiting for completion...`);
-      
-      // Wait for business info task to complete
-      let businessInfo = null;
-      for (let attempts = 1; attempts <= 20; attempts++) {
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        
-        try {
-          const businessInfoResults = await this.makeGetRequest(`business_data/google/my_business_info/task_get/${businessInfoTaskId}`);
-          const task = businessInfoResults.tasks?.[0];
-          
-          if (task?.status_code === 20000 && task?.result) {
-            businessInfo = task.result[0]?.items?.[0];
-            if (businessInfo) {
-              console.log(`✅ Business info retrieved: data_id=${businessInfo.data_id}, reviews_link exists=${!!businessInfo.reviews_link}`);
-              break;
-            }
-          }
-          
-          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
-            console.log(`❌ Business info task failed with status ${task.status_code}: ${task.status_message}`);
-            return [];
-          }
-          
-          console.log(`⏳ Business info attempt ${attempts}: status ${task?.status_code || 'pending'}`);
-        } catch (error) {
-          console.log(`❌ Business info attempt ${attempts} error:`, error);
-        }
-      }
-      
-      if (!businessInfo || !businessInfo.data_id) {
-        console.log(`❌ Could not get business info data_id for ${businessName}`);
-        return [];
-      }
-
-      console.log(`🔍 STEP 2: Getting reviews using data_id: ${businessInfo.data_id}`);
-      
-      // STEP 2: Get reviews using the data_id from step 1
-      const reviewsTaskData = [{
-        data_id: businessInfo.data_id,
-        depth: depth,
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        depth: depth, // Always multiples of 10: 10, 20, 50, 100 (1, 2, 5, 10 billing units)
         sort_by: 'newest'
       }];
 
-      console.log(`Posting reviews task with data_id and depth ${depth}:`, JSON.stringify(reviewsTaskData, null, 2));
+      console.log(`🚀 DataForSEO BATCH: depth=${depth} (optimized for multi-business platform)`, JSON.stringify(reviewsTaskData, null, 2));
       const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', reviewsTaskData);
       
       if (!taskResponse.tasks?.[0]?.id) {
@@ -133,10 +82,10 @@ export class DataForSEOService {
       }
 
       const taskId = taskResponse.tasks[0].id;
-      console.log(`Created task ID: ${taskId}, waiting for completion...`);
+      console.log(`🎯 DataForSEO Task Created: ${taskId}, polling for ALL ${depth} reviews...`);
       
-      // Shorter timeout for smaller batches, longer for initial quick pull
-      const maxAttempts = depth <= 10 ? 20 : 30; // 1.5-2.5 minutes max for batches
+      // DataForSEO guidance: larger depth needs more time, use postback for production
+      const maxAttempts = depth <= 50 ? 20 : 40; // Up to 8 minutes for large calls
       let waitTime = 3000; // Start with 3 seconds for faster batches
       
       for (let attempts = 1; attempts <= maxAttempts; attempts++) {
@@ -151,9 +100,9 @@ export class DataForSEOService {
           // Check if task is completed successfully
           if (task?.status_code === 20000 && task?.result) {
             const reviews: GoogleReviewResponse[] = task.result[0]?.items || [];
-            console.log(`✅ Task completed: Retrieved ${reviews.length} Google reviews (depth: ${depth})`);
+            console.log(`🎉 DataForSEO SUCCESS: Retrieved ${reviews.length}/${depth} Google reviews for ${businessName}`);
             
-            // Filter out reviews without review_id
+            // DataForSEO guidance: filter and dedupe by review_id
             const validReviews = reviews.filter(review => review.review_id);
             
             return validReviews.map((review): InsertExternalReview => ({
@@ -176,13 +125,15 @@ export class DataForSEOService {
             }));
           }
           
-          // Check for task failure (excluding processing status 40602)
-          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
+          // DataForSEO guidance: 40601 (Task Handed) and 40602 (Task In Queue) are RETRIABLE, not failures
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40601 && task.status_code !== 40602) {
             console.log(`❌ Task failed with status ${task.status_code}: ${task.status_message}`);
             return [];
           }
           
-          console.log(`⏳ Attempt ${attempts}: Task processing (status: ${task?.status_code || 'pending'}), waiting ${waitTime/1000}s...`);
+          // DataForSEO status meanings: 40601 = Task Handed, 40602 = In Queue (both retriable)
+          const statusMsg = task?.status_code === 40601 ? 'Task Handed' : task?.status_code === 40602 ? 'In Queue' : 'pending';
+          console.log(`⏳ Retriable status ${task?.status_code}: ${statusMsg}, waiting ${waitTime/1000}s...`);
           
           // Gradual backoff for smaller batches
           if (attempts > 5) {
@@ -195,11 +146,11 @@ export class DataForSEOService {
         }
       }
       
-      console.log(`⏰ Task did not complete within ${maxAttempts} attempts for depth ${depth}`);
+      console.log(`⏰ DataForSEO timeout after ${maxAttempts} attempts for depth ${depth} (consider postback_url for large calls)`);
       return [];
 
     } catch (error) {
-      console.error(`💥 Error fetching Google reviews (depth ${depth}):`, error);
+      console.error(`💥 DataForSEO API error (depth ${depth}):`, error);
       return [];
     }
   }
@@ -314,7 +265,7 @@ export class DataForSEOService {
       console.log(`🔄 Starting background batch processing for ${businessName}`);
       console.log(`📊 Already processed: ${alreadyProcessed}, Estimated total: ${estimatedTotal}`);
       
-      const batchSize = 20;
+      const batchSize = 50; // Cost-optimized: 5 billing units per batch
       const remainingToProcess = Math.max(0, estimatedTotal - alreadyProcessed);
       const numberOfBatches = Math.ceil(remainingToProcess / batchSize);
       
@@ -513,53 +464,87 @@ export class DataForSEOService {
     return enhancedReviews;
   }
 
-  // TRUE batch processing: One API call, processed in 20-review chunks
-  async getGoogleReviewsWithRateLimit(
+  // INITIAL ACCOUNT SETUP: Comprehensive sync to get ALL existing reviews
+  async getGoogleReviewsComprehensive(
     businessId: string, 
     businessName: string, 
     placeId?: string, 
     location: string = 'United States',
-    totalDesired: number = 300
+    totalDesired: number = 500
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🔄 TRUE batch sync: Making ONE API call for ${totalDesired} reviews, then processing in 20-review chunks`);
+      console.log(`🎆 INITIAL SETUP: Getting ALL existing reviews for new account (target: ${totalDesired})`);
       
-      // Make ONE larger API call to get all reviews
-      console.log(`📤 Making single API call for ${totalDesired} reviews...`);
-      const allReviews = await this.getGoogleReviewsBatch(
+      // NEW ACCOUNT STRATEGY: 50-review batches until all reviews found
+      const batchSize = 50; // 5 billing units per batch - cost-efficient
+      const maxBatches = Math.ceil(totalDesired / batchSize);
+      const allReviews: InsertExternalReview[] = [];
+      
+      console.log(`📦 COMPREHENSIVE STRATEGY: Up to ${maxBatches} batches of ${batchSize} reviews (5 billing units each)`);
+      
+      for (let batchNum = 1; batchNum <= maxBatches; batchNum++) {
+        console.log(`📤 Setup Batch ${batchNum}: Fetching ${batchSize} reviews...`);
+        
+        const batchReviews = await this.getGoogleReviewsBatch(
+          businessId, 
+          businessName, 
+          placeId, 
+          location, 
+          batchSize // Always 50 reviews = 5 billing units
+        );
+        
+        // Dedupe by review_id across batches
+        const newReviews = batchReviews.filter(review => 
+          !allReviews.some(existing => existing.sourceReviewId === review.sourceReviewId)
+        );
+        
+        allReviews.push(...newReviews);
+        console.log(`✅ Setup Batch ${batchNum}: ${batchReviews.length} fetched, ${newReviews.length} new (total: ${allReviews.length})`);
+        
+        // Stop if no new reviews found (reached end of all reviews for this business)
+        if (newReviews.length === 0 || batchReviews.length < batchSize) {
+          console.log(`🏁 Account setup complete: ${allReviews.length} total reviews imported`);
+          break;
+        }
+        
+        // Rate limiting between batches  
+        if (batchNum < maxBatches) {
+          const delayMs = 8000; // 8 seconds between batches
+          console.log(`⏳ Rate limiting: Waiting ${delayMs/1000}s before next batch...`);
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+      }
+      
+      console.log(`🎉 ACCOUNT SETUP COMPLETE: ${allReviews.length} total reviews imported for ${businessName}`);
+      return allReviews;
+      
+    } catch (error) {
+      console.error(`💥 Error in comprehensive account setup:`, error);
+      return [];
+    }
+  }
+
+  // DAILY POLLING: Cost-efficient method for checking new reviews (1 billing unit)
+  async getGoogleReviewsDaily(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string, 
+    location: string = 'United States'
+  ): Promise<InsertExternalReview[]> {
+    try {
+      console.log(`📋 DAILY POLL: Checking for new reviews (1 billing unit)`);
+      
+      // COST-OPTIMIZED: Only 10 reviews = 1 billing unit, sort by newest
+      return await this.getGoogleReviewsBatch(
         businessId, 
         businessName, 
         placeId, 
         location, 
-        totalDesired // Get all in one call
+        10 // 1 billing unit - perfect for daily checks
       );
       
-      console.log(`✅ Single API call completed: ${allReviews.length} reviews retrieved`);
-      
-      // Process and save in 20-review chunks for database efficiency
-      const chunkSize = 20;
-      const chunks = Math.ceil(allReviews.length / chunkSize);
-      
-      console.log(`📦 Processing ${allReviews.length} reviews in ${chunks} chunks of ${chunkSize}`);
-      
-      for (let chunkNum = 1; chunkNum <= chunks; chunkNum++) {
-        const startIdx = (chunkNum - 1) * chunkSize;
-        const endIdx = Math.min(startIdx + chunkSize, allReviews.length);
-        const chunk = allReviews.slice(startIdx, endIdx);
-        
-        console.log(`📝 Processing chunk ${chunkNum}/${chunks}: reviews ${startIdx + 1}-${endIdx}`);
-        
-        // Small delay between chunks to avoid overwhelming the database
-        if (chunkNum > 1) {
-          await new Promise(resolve => setTimeout(resolve, 1000)); // 1 second between chunks
-        }
-      }
-      
-      console.log(`🎉 Batch processing complete: ${allReviews.length} total reviews`);
-      return allReviews;
-      
     } catch (error) {
-      console.error(`💥 Error in batch Google Reviews sync:`, error);
+      console.error(`💥 Error in daily polling:`, error);
       return [];
     }
   }

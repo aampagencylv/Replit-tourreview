@@ -1,0 +1,198 @@
+Great — I can design a batching system. I’ll outline recommended architectures for TripAdvisor and Google (they differ because the APIs have different filters), give practical batching patterns, rate / cost considerations, and sample code (Python) to create batches and process results via postbacks. I’ll also list the docs I used.
+
+Notes from docs (sources)
+- Google Reviews POST/GET, Extended Reviews: https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash and https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash and https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- TripAdvisor Reviews POST/GET: https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post/?bash and https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/?bash
+- Review highlights & rating distribution release note: https://dataforseo.com/update/reviews-apis-review-highlights
+
+High-level constraints you must account for
+- depth param controls how many reviews are returned (default 10, max 4490). You are billed per 10 reviews returned (e.g., depth:11 billed as 20).
+- TripAdvisor supports filters useful for batching: months, ratings, visit_type, search_reviews_keyword.
+- Google Reviews does not provide explicit date/range filters in the reviews endpoint; you can set depth and sort_by, and use place_id / cid / keyword for precise targeting.
+- Use Sandbox endpoints for testing (no charge).
+- Rate limits mentioned in docs: Google task_post up to 2000 calls/min (each POST up to 100 tasks); TripAdvisor post limit ~110 calls/min (each POST up to 100 tasks). Respect those limits.
+- Postback_url / pingback_url are recommended for large jobs — results are pushed to your server once ready (avoids polling).
+
+Design goals
+- Minimize cost and redundant overlap.
+- Keep tasks small enough to avoid timeouts and to parallelize safely.
+- Make batching predictable and resumable (idempotent).
+- Deduplicate results client-side using review_id.
+
+General architecture (recommended)
+1. Controller service (your side)
+   - Accepts list of targets (place_id / cid / keyword for Google; url_path for TripAdvisor).
+   - Calculates batching plan (per-target).
+   - Submits tasks to DataForSEO using task_post in controlled concurrency.
+   - Receives postbacks (server endpoint) and stores task results and metadata.
+   - Tracks progress (reviews harvested, earliest/latest timestamp, last task id).
+   - Retries or issues follow-up tasks until target coverage achieved.
+
+2. Worker / Scheduler
+   - Submits batches respecting API rate limits.
+   - Uses exponential backoff on errors.
+   - Keeps tasks idempotent (tag with business id + batch id).
+
+3. Storage & Deduplication
+   - Store reviews keyed by review_id (Google) or review_id (TripAdvisor) and source+id.
+   - Maintain metadata (retrieved_at, task_id, batch_key).
+   - Track reviews_count returned vs total reviews_count in result to decide if more fetching required.
+
+Batching strategies
+
+A. TripAdvisor (recommended partitioning)
+TripAdvisor provides filters that make batching straightforward:
+- Preferred partitioning: months (month-by-month). Example: request reviews for January, February, etc., so each task returns only reviews created in that month.
+- Alternative partitioning: rating buckets (ratings param: excellent, very_good, average, poor, terrible), or visit_type (families, couples, solo, business, friends).
+- Advantages: no overlap between month buckets; you avoid duplicates and can fully cover the history in predictable chunks.
+- Typical batch size: 50–500 depth per month depending on expected reviews that month. You can set depth to expected count; API returns items_count so you can know if you need to increase depth for that chunk.
+
+TripAdvisor example fields to use (from docs):
+- url_path (recommended), location_code, depth, months, ratings, search_reviews_keyword, postback_url, tag.
+
+B. Google Reviews (workarounds due to no date filter)
+Google Reviews endpoint lacks explicit date slicing filters, so batching is more limited:
+Options:
+1. If total reviews per business is manageable: request depth = total_reviews (or up to a reasonable chunk) in one or a few tasks. Use postback to receive results and dedupe by review_id.
+2. If total reviews are very large and cost/latency/timeout are constraints:
+   - Use rating-first partitioning: create tasks with sort_by = newest, highest_rating, lowest_rating, relevant to try to get different subsets. This is not guaranteed to partition cleanly and may overlap.
+   - Iterative depth-increase approach: request depth = N (e.g., 200). Store returned reviews and note earliest timestamp. Then request depth = M > N (e.g., 400). Process results and keep only reviews older than your previous earliest to approximate “next page.” This causes overlapping retrieval, so it increases cost; dedupe is required.
+   - Best practical approach: request larger depth per task (e.g., 500–2000) and run a single full extraction per business, then incremental updates by requesting sort_by=newest and depth = number of new reviews you expect since last harvest (e.g., depth = 50).
+3. Use extended_reviews endpoint if you need richer metadata (timestamps, review_id, review_highlights) to support deduping and partition logic.
+
+Google best practice summary:
+- For initial full harvest: one or few large depth tasks (depth tuned to expected reviews_count).
+- For ongoing incremental harvest: frequently run small depth tasks with sort_by=newest and keep only new review_ids.
+
+Batch sizing recommendations
+- TripAdvisor: batch by month (or rating). Depth 100–500 per batch depending on historical volume.
+- Google full-harvest: depth ~ total_reviews up to 4490 max per task. If >4490 per business, you’ll need to partition by some heuristic (rating buckets, or do multiple full grabs and dedupe).
+- For incremental updates: depth 10–100 depending on expected velocity.
+- Prefer multiples of 10 for depth when possible to minimize rounding in billing (you are charged per 10 reviews).
+
+Rate limiting and concurrency
+- Respect API limits: TripAdvisor ~110 calls/min, Google up to 2000 calls/min (docs). Also each POST can include up to 100 tasks; use batching inside POSTs if you want many tasks at once.
+- Throttle controller: limit concurrent task_post requests and use queueing.
+- Use tags to identify batch tasks (e.g., tag: businessID_monthYYYY_batch01) so postbacks can be associated to batches.
+
+Reliability & idempotence
+- Mark tasks with a deterministic tag (business + partition key) so retries are idempotent.
+- On receiving postback, verify gzip payload integrity and save raw JSON (for replay).
+- Keep task status until you have confirmed no more reviews in partition.
+
+Cost control tips
+- Only fetch what you need; for analytics, you might only need newest X reviews or reviews matching keywords.
+- Use TripAdvisor filters (months, ratings) to narrow results; Google incremental fetches (sort_by=newest) for updates to avoid re-downloading historical reviews.
+- If a business has thousands of reviews and you must fetch all historically and cost is a concern, contact anna.chernishenko@dataforseo.com for custom solutions / pricing.
+
+Sample implementation (Python) — TripAdvisor monthly batching with postback
+- This example creates tasks per month for a given url_path, with controlled concurrency and tags.
+- The server is expected to receive postbacks at /postback and store results.
+
+Fenced code block with language hint (Python):
+
+```python
+# python
+import base64
+import json
+import requests
+from datetime import datetime
+from time import sleep
+
+API_URL = "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post"
+LOGIN = "your_login"
+PASSWORD = "your_password"
+CRED = base64.b64encode(f"{LOGIN}:{PASSWORD}".encode()).decode()
+HEADERS = {
+    "Authorization": f"Basic {CRED}",
+    "Content-Type": "application/json"
+}
+
+def create_monthly_tasks(url_path, location_code, months, depth_per_month=200, postback_url=None):
+    payload = []
+    for m in months:
+        tag = f"{url_path.replace('/','_')}_month_{m}"
+        task = {
+            "url_path": url_path,
+            "location_code": location_code,
+            "months": [m],              # e.g. "january", "february"
+            "depth": depth_per_month,
+            "tag": tag
+        }
+        if postback_url:
+            task["postback_url"] = postback_url
+        payload.append(task)
+
+    # Note: you can send up to 100 tasks per POST
+    r = requests.post(API_URL, headers=HEADERS, data=json.dumps(payload))
+    r.raise_for_status()
+    return r.json()
+
+# Example usage
+if __name__ == "__main__":
+    url_path = "Hotel_Review-g60763-d23462501-Reviews-Margaritaville_Times_Square-New_York_City_New_York.html"
+    months = ["january", "february", "march", "april"]
+    resp = create_monthly_tasks(url_path, location_code=1003854, months=months,
+                                depth_per_month=200, postback_url="https://myserver.com/postback?id=$id&tag=$tag")
+    print(json.dumps(resp, indent=2))
+```
+
+Sample implementation (Python) — Google incremental updates using newest sort
+```python
+# python
+import base64, json, requests
+API_POST = "https://api.dataforseo.com/v3/business_data/google/reviews/task_post"
+LOGIN = "your_login"
+PASSWORD = "your_password"
+CRED = base64.b64encode(f"{LOGIN}:{PASSWORD}".encode()).decode()
+HEADERS = {"Authorization": f"Basic {CRED}", "Content-Type": "application/json"}
+
+def create_google_incremental(place_id=None, cid=None, keyword=None, depth=50, postback_url=None):
+    task = {}
+    if place_id:
+        task["place_id"] = place_id
+    elif cid:
+        task["cid"] = cid
+    else:
+        task["keyword"] = keyword
+    task["depth"] = depth
+    task["sort_by"] = "newest"
+    if postback_url:
+        task["postback_url"] = postback_url
+    task["tag"] = f"incremental_{keyword or place_id or cid}_{int(datetime.utcnow().timestamp())}"
+    r = requests.post(API_POST, headers=HEADERS, data=json.dumps([task]))
+    r.raise_for_status()
+    return r.json()
+```
+
+Postback handling notes
+- In your postback handler:
+  - Parse the incoming JSON (gzip-compressed if Content-Encoding indicates).
+  - For each review, store review_id, timestamp, rating, text, images, review_highlights (if present).
+  - Acknowledge quickly (200 OK) to avoid timeouts.
+  - Keep raw JSON for debugging and reprocessing.
+
+Decision trees (quick)
+- Need full historical reviews:
+  - TripAdvisor: batch by months/rating.
+  - Google: best-effort — either a single large depth task or repeated large tasks + dedupe. If >4490 reviews, contact us for options.
+- Need incremental updates only:
+  - Google: sort_by=newest, small depth (10–100) on schedule.
+  - TripAdvisor: use months=recent or months omitted with small depth sorted most_recent.
+
+Follow-ups I need from you to make a concrete plan
+- Which platform first (Google, TripAdvisor, or both)?
+- For each business: approx number of reviews historically and expected new reviews per day/week.
+- Do you have place_id / cid for Google and url_path for TripAdvisor (if yes, good — more precise)?
+- Do you prefer push (postback) or pull (polling) retrieval?
+- How many businesses do you need to process concurrently?
+
+If you want, I can:
+- Draft a scheduler + DB schema for storing tasks/reviews and dedupe logic.
+- Produce a full sample codebase (Python or Node) including postback endpoint, task creation, concurrency control, and cost estimation for your dataset. For custom solutions/pricing/refunds, contact anna.chernishenko@dataforseo.com.
+
+If anything above is unclear or you want me to tailor batch sizes/partition keys to your volumes, tell me the details and I’ll produce a step-by-step implementation plan and sample code.
+
+For hands-on support you can also contact our chat in the DataForSEO dashboard or email info@dataforseo.com. For custom solutions or pricing please reach out to anna.chernishenko@dataforseo.com.
+
+Would you like me to draft a scheduler + DB schema based on the number of businesses and expected review volume you have?
