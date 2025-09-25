@@ -16,7 +16,7 @@ import {
 import { randomUUID } from "crypto";
 import { drizzle } from "drizzle-orm/neon-http";
 import { neon } from "@neondatabase/serverless";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 
 export interface IStorage {
   // Business methods
@@ -300,18 +300,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getExternalReviewsByBusiness(businessId: string, limit?: number, offset?: number): Promise<ExternalReview[]> {
-    let query = this.db.select().from(externalReviews)
+    const baseQuery = this.db.select().from(externalReviews)
       .where(eq(externalReviews.businessId, businessId))
       .orderBy(sql`${externalReviews.reviewDate} DESC`);
     
-    if (limit) {
-      query = query.limit(limit);
+    if (limit && offset) {
+      return await baseQuery.limit(limit).offset(offset);
+    } else if (limit) {
+      return await baseQuery.limit(limit);
+    } else {
+      return await baseQuery;
     }
-    if (offset) {
-      query = query.offset(offset);
-    }
-    
-    return await query;
   }
 
   async getExternalReviewsBySource(businessId: string, source: string): Promise<ExternalReview[]> {
@@ -335,18 +334,43 @@ export class DatabaseStorage implements IStorage {
   }
 
   async bulkCreateExternalReviews(reviews: InsertExternalReview[]): Promise<ExternalReview[]> {
-    if (reviews.length === 0) return [];
-    const result = await this.db.insert(externalReviews)
-      .values(reviews)
-      .onConflictDoUpdate({
-        target: [externalReviews.businessId, externalReviews.source, externalReviews.sourceReviewId],
-        set: {
-          lastSyncedAt: sql`NOW()`,
-          updatedAt: sql`NOW()`
-        }
-      })
-      .returning();
-    return result;
+    if (reviews.length === 0) {
+      console.log('Bulk insert: No reviews to process');
+      return [];
+    }
+    
+    console.log(`Bulk insert: Processing ${reviews.length} reviews`);
+    
+    try {
+      const result = await this.db.insert(externalReviews)
+        .values(
+          reviews.map(r => ({
+            ...r,
+            // Handle empty tags array to avoid type ambiguity
+            ...(r.tags && r.tags.length ? { tags: r.tags } : { tags: [] })
+          }))
+        )
+        .onConflictDoUpdate({
+          target: [externalReviews.businessId, externalReviews.source, externalReviews.sourceReviewId],
+          set: {
+            rating: sql`excluded.rating`,
+            reviewText: sql`excluded.review_text`,
+            reviewDate: sql`excluded.review_date`,
+            reviewerName: sql`excluded.reviewer_name`,
+            reviewerAvatar: sql`excluded.reviewer_avatar`,
+            sourceUrl: sql`excluded.source_url`,
+            metadata: sql`excluded.metadata`,
+            updatedAt: sql`now()`
+          }
+        })
+        .returning();
+      
+      console.log(`Bulk insert: Successfully processed ${result.length} rows`);
+      return result;
+    } catch (error) {
+      console.error('Bulk insert failed:', error);
+      throw error;
+    }
   }
 
   async getExternalReviewsCount(businessId: string): Promise<number> {
