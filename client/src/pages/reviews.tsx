@@ -15,6 +15,7 @@ import { Link } from 'wouter';
 import { queryClient, apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
 import ReviewWidgetGenerator from '@/components/review-widget-generator';
+import { BusinessSelector } from '@/components/BusinessSelector';
 import type { ExternalReview, Business } from '@shared/schema';
 
 interface ReviewsPageProps {
@@ -139,6 +140,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             </nav>
 
             <div className="flex items-center space-x-4">
+              <BusinessSelector />
               <Button variant="ghost" size="sm">
                 <Bell className="h-4 w-4" />
               </Button>

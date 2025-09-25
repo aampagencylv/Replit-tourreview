@@ -12,6 +12,7 @@ import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Business } from "@shared/schema";
+import { BusinessSelector } from "@/components/BusinessSelector";
 
 interface SettingsPageProps {
   businessId: string;
@@ -132,6 +133,7 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
             </nav>
 
             <div className="flex items-center space-x-4">
+              <BusinessSelector />
               <Button variant="ghost" size="sm">
                 <Bell className="h-4 w-4" />
               </Button>

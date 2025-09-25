@@ -11,6 +11,7 @@ import CampaignForm from "@/components/campaign-form";
 import VideoPlayer from "@/components/video-player";
 import EmbedCodeGenerator from "@/components/embed-code-generator";
 import { useToast } from "@/hooks/use-toast";
+import { BusinessSelector } from "@/components/BusinessSelector";
 import type { Campaign, Testimonial, ThankYouVideo, Business, ExternalReview } from "@shared/schema";
 
 interface DashboardProps {
@@ -86,6 +87,7 @@ export default function Dashboard({ businessId }: DashboardProps) {
             </nav>
 
             <div className="flex items-center space-x-4">
+              <BusinessSelector />
               <Button variant="ghost" size="sm">
                 <Bell className="h-4 w-4" />
               </Button>

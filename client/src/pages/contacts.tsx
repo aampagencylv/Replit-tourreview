@@ -18,6 +18,7 @@ import { z } from "zod";
 import { Plus, Upload, Send, Settings, Users, BarChart3, MessageSquare, ArrowLeft, Bell } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from "wouter";
+import { BusinessSelector } from "@/components/BusinessSelector";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 interface ContactsPageProps {
@@ -220,6 +221,7 @@ export default function ContactsPage({ businessId }: ContactsPageProps) {
             </nav>
 
             <div className="flex items-center space-x-4">
+              <BusinessSelector />
               <Button variant="ghost" size="sm">
                 <Bell className="h-4 w-4" />
               </Button>

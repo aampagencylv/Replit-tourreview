@@ -5,6 +5,7 @@ import { ArrowLeft, Bell } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Link } from 'wouter';
 import BusinessSearch from '@/components/business-search';
+import { BusinessSelector } from '@/components/BusinessSelector';
 import { apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
 
@@ -88,6 +89,7 @@ export default function BusinessSearchTest() {
             </nav>
 
             <div className="flex items-center space-x-4">
+              <BusinessSelector />
               <Button variant="ghost" size="sm">
                 <Bell className="h-4 w-4" />
               </Button>
