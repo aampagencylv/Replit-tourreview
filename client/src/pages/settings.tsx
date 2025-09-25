@@ -6,7 +6,12 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { X, Plus, ArrowLeft, Bell } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { 
+  X, Plus, ArrowLeft, Bell, Settings, Globe, CheckCircle, AlertCircle, 
+  ExternalLink, Zap, Database, Shield, Webhook
+} from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -31,6 +36,20 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     }
   });
 
+  // Fetch Google My Business connection status
+  const { data: googleStatus } = useQuery<{
+    connected: boolean;
+    isExpired: boolean;
+    canRefresh: boolean;
+    hasLocation: boolean;
+    expiresAt: string;
+    scope: string;
+    businessManagementUrl?: string;
+    canConnect: boolean;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'google-status'],
+  });
+
   // Update business mutation
   const updateBusinessMutation = useMutation({
     mutationFn: async (updates: Partial<Business>) => {
@@ -49,6 +68,45 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
         title: "Error",
         description: error.message || "Failed to update settings",
         variant: "destructive",
+      });
+    },
+  });
+
+  // Connect to Google My Business
+  const connectGoogleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('POST', `/api/businesses/${businessId}/connect-google`);
+    },
+    onSuccess: (data: any) => {
+      // Redirect to Google OAuth flow
+      window.location.href = data.authUrl;
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to initiate Google connection. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Disconnect Google My Business
+  const disconnectGoogleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('DELETE', `/api/businesses/${businessId}/disconnect-google`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'google-status'] });
+      toast({
+        title: 'Success',
+        description: 'Google My Business disconnected successfully.',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to disconnect Google My Business. Please try again.',
+        variant: 'destructive',
       });
     },
   });
@@ -76,244 +134,398 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     updateBusinessMutation.mutate({ googleReviewUrl: googleReviewUrl || null });
   };
 
-  const handleUpdateRatingThreshold = (ratingThreshold: number) => {
-    updateBusinessMutation.mutate({ ratingThreshold: ratingThreshold || 4 });
-  };
-
-  const handleUpdateTripAdvisorUrl = (tripadvisorReviewUrl: string) => {
+  const handleUpdateTripAdvisorReviewUrl = (tripadvisorReviewUrl: string) => {
     updateBusinessMutation.mutate({ tripadvisorReviewUrl: tripadvisorReviewUrl || null });
   };
 
-  const handleUpdateRatingStyle = (ratingStyle: string) => {
-    updateBusinessMutation.mutate({ ratingStyle: ratingStyle || "emoji" });
+  const handleConnectGoogle = () => {
+    if (!googleStatus?.canConnect) {
+      toast({
+        title: 'Configuration Required',
+        description: 'Google My Business integration is not configured. Please contact support to enable this feature.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    connectGoogleMutation.mutate();
   };
 
   if (isLoading) {
-    return (
-      <div className="p-6 space-y-6">
-        <div className="animate-pulse space-y-4">
-          <div className="h-8 bg-muted rounded w-1/3"></div>
-          <div className="h-32 bg-muted rounded"></div>
-          <div className="h-32 bg-muted rounded"></div>
-        </div>
-      </div>
-    );
+    return <div className="p-8">Loading settings...</div>;
   }
 
   if (!business) {
-    return (
-      <div className="p-6">
-        <div className="text-center py-8">
-          <p className="text-muted-foreground">Business not found</p>
-        </div>
-      </div>
-    );
+    return <div className="p-8">Business not found</div>;
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {/* Header Navigation */}
-      <header className="border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50">
-        <div className="container mx-auto px-4 h-16">
-          <div className="flex items-center justify-between h-full">
+    <div className="min-h-screen bg-background">
+      {/* Header */}
+      <div className="border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div className="container mx-auto px-4 py-4">
+          <div className="flex items-center justify-between">
             <div className="flex items-center space-x-4">
-              <Link href="/" className="flex items-center space-x-2 hover:text-primary transition-colors" data-testid="link-back-to-dashboard">
-                <ArrowLeft className="h-5 w-5" />
-                <span className="font-medium">Back to Dashboard</span>
-              </Link>
+              <h1 className="text-2xl font-bold">Settings</h1>
+              <Badge variant="outline" className="text-sm">
+                Business Configuration
+              </Badge>
             </div>
-            
-            <nav className="hidden md:flex items-center space-x-8">
-              <Link href="/" className="text-muted-foreground hover:text-primary transition-colors">Dashboard</Link>
-              <Link href="/reviews" className="text-muted-foreground hover:text-primary transition-colors">Reviews</Link>
-              <a href="/contacts" className="text-muted-foreground hover:text-primary transition-colors">Contacts</a>
-              <a href="/test-business-search" className="text-muted-foreground hover:text-primary transition-colors">Test API</a>
-              <a href="#" className="text-muted-foreground hover:text-primary transition-colors">Analytics</a>
-              <Link href="/settings" className="text-foreground hover:text-primary transition-colors">Settings</Link>
-            </nav>
-
-            <div className="flex items-center space-x-4">
-              <BusinessSelector />
-              <Button variant="ghost" size="sm">
-                <Bell className="h-4 w-4" />
-              </Button>
-              <div className="flex items-center space-x-2">
-                <Avatar className="h-8 w-8">
-                  <AvatarImage src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?ixlib=rb-4.0.3&auto=format&fit=crop&w=40&h=40" />
-                  <AvatarFallback>JD</AvatarFallback>
-                </Avatar>
-                <span className="text-sm font-medium text-foreground">John Doe</span>
-              </div>
-            </div>
+            <BusinessSelector />
           </div>
         </div>
-      </header>
+      </div>
 
-      <main className="p-6 space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold">Business Settings</h1>
-          <p className="text-muted-foreground mt-2">
-            Manage your business configuration and service types
-          </p>
-        </div>
+      <div className="container mx-auto px-4 py-8 space-y-8">
+        {/* Business Information */}
+        <Card data-testid="card-business-info">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <Settings className="mr-2 h-5 w-5" />
+              Business Information
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <Label htmlFor="business-name">Business Name</Label>
+                <Input
+                  id="business-name"
+                  value={business.name}
+                  onChange={(e) => updateBusinessMutation.mutate({ name: e.target.value })}
+                  data-testid="input-business-name"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="business-email">Business Email</Label>
+                <Input
+                  id="business-email"
+                  type="email"
+                  value={business.email}
+                  onChange={(e) => updateBusinessMutation.mutate({ email: e.target.value })}
+                  data-testid="input-business-email"
+                />
+              </div>
+            </div>
 
-      <Separator />
-
-      {/* Service Types Section */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Service Types</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Define the services your business offers. These will be used when creating campaigns and organizing contacts.
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {/* Current Service Types */}
-          <div className="space-y-2">
-            <Label>Current Services</Label>
-            {!business.serviceTypes || business.serviceTypes.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-4 border-2 border-dashed rounded-lg text-center">
-                No service types defined yet. Add your first service below.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {business.serviceTypes.map((serviceType, index) => (
-                  <div 
-                    key={index} 
-                    className="flex items-center gap-2 bg-muted px-3 py-1 rounded-md text-sm"
-                    data-testid={`service-type-${index}`}
-                  >
-                    <span>{serviceType}</span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
+            <div className="space-y-2">
+              <Label>Service Types</Label>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {business.serviceTypes?.map((serviceType, index) => (
+                  <Badge key={index} variant="secondary" className="flex items-center gap-1">
+                    {serviceType}
+                    <X
+                      className="h-3 w-3 cursor-pointer hover:text-destructive"
                       onClick={() => handleRemoveServiceType(serviceType)}
-                      className="h-4 w-4 p-0 hover:bg-destructive hover:text-destructive-foreground"
-                      data-testid={`button-remove-service-${index}`}
-                    >
-                      <X className="h-3 w-3" />
-                    </Button>
-                  </div>
+                    />
+                  </Badge>
                 ))}
               </div>
-            )}
-          </div>
-
-          {/* Add New Service Type */}
-          <div className="space-y-2">
-            <Label htmlFor="newServiceType">Add New Service</Label>
-            <div className="flex gap-2">
-              <Input
-                id="newServiceType"
-                value={newServiceType}
-                onChange={(e) => setNewServiceType(e.target.value)}
-                placeholder="e.g., Website Design, Plumbing, Lawn Care"
-                onKeyPress={(e) => e.key === 'Enter' && handleAddServiceType()}
-                data-testid="input-new-service-type"
-              />
-              <Button 
-                onClick={handleAddServiceType}
-                disabled={!newServiceType.trim() || updateBusinessMutation.isPending}
-                data-testid="button-add-service-type"
-              >
-                <Plus className="h-4 w-4" />
-              </Button>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Add service type"
+                  value={newServiceType}
+                  onChange={(e) => setNewServiceType(e.target.value)}
+                  onKeyPress={(e) => e.key === 'Enter' && handleAddServiceType()}
+                  data-testid="input-service-type"
+                />
+                <Button onClick={handleAddServiceType} data-testid="button-add-service-type">
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
-          </div>
-        </CardContent>
-      </Card>
 
-      {/* Integration Settings */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Integration Settings</CardTitle>
-          <p className="text-sm text-muted-foreground">
-            Configure external integrations for automation and reviews.
-          </p>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="webhookUrl">Webhook URL (Zapier Integration)</Label>
-            <Input
-              id="webhookUrl"
-              type="url"
-              defaultValue={business.webhookUrl || ''}
-              placeholder="https://hooks.zapier.com/hooks/catch/..."
-              onBlur={(e) => handleUpdateWebhookUrl(e.target.value)}
-              data-testid="input-webhook-url"
-            />
-            <p className="text-xs text-muted-foreground">
-              Zapier webhook URL for automated SMS campaigns and notifications
-            </p>
-          </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <Label>Rating Threshold</Label>
+                <Select 
+                  value={business.ratingThreshold?.toString()} 
+                  onValueChange={(value) => updateBusinessMutation.mutate({ ratingThreshold: parseInt(value) })}
+                >
+                  <SelectTrigger data-testid="select-rating-threshold">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="3">3 Stars</SelectItem>
+                    <SelectItem value="4">4 Stars</SelectItem>
+                    <SelectItem value="5">5 Stars</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
+                <Label>Rating Style</Label>
+                <Select 
+                  value={business.ratingStyle} 
+                  onValueChange={(value) => updateBusinessMutation.mutate({ ratingStyle: value })}
+                >
+                  <SelectTrigger data-testid="select-rating-style">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="emoji">Emoji</SelectItem>
+                    <SelectItem value="stars">Stars</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
 
-          <div className="space-y-2">
-            <Label htmlFor="googleReviewUrl">Google Review URL</Label>
-            <Input
-              id="googleReviewUrl"
-              type="url"
-              defaultValue={business.googleReviewUrl || ''}
-              placeholder="https://g.page/r/YOUR_BUSINESS_REVIEW_URL/review"
-              onBlur={(e) => handleUpdateGoogleReviewUrl(e.target.value)}
-              data-testid="input-google-review-url"
-            />
-            <p className="text-xs text-muted-foreground">
-              Direct customers to leave Google reviews after positive testimonials
-            </p>
-          </div>
+        {/* Google My Business Integration */}
+        <Card data-testid="card-google-integration">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <Globe className="mr-2 h-5 w-5" />
+              Google My Business Integration
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {!googleStatus?.canConnect && (
+              <Alert data-testid="alert-google-config">
+                <AlertCircle className="h-4 w-4" />
+                <AlertDescription>
+                  Google My Business integration is not configured. OAuth credentials are required.
+                </AlertDescription>
+              </Alert>
+            )}
 
-          <div className="space-y-2">
-            <Label htmlFor="tripadvisorReviewUrl">TripAdvisor Review URL</Label>
-            <Input
-              id="tripadvisorReviewUrl"
-              type="url"
-              defaultValue={business.tripadvisorReviewUrl || ''}
-              placeholder="https://www.tripadvisor.com/UserReviewEdit-g45963-d25183621-..."
-              onBlur={(e) => handleUpdateTripAdvisorUrl(e.target.value)}
-              data-testid="input-tripadvisor-review-url"
-            />
-            <p className="text-xs text-muted-foreground">
-              Direct customers to leave TripAdvisor reviews (great for hospitality and travel businesses)
-            </p>
-          </div>
+            <div className="flex items-center justify-between p-4 border rounded-lg">
+              <div className="flex items-center space-x-3">
+                <div className={`w-3 h-3 rounded-full ${googleStatus?.connected ? 'bg-green-500' : 'bg-orange-500'}`} />
+                <div>
+                  <div className="font-medium">
+                    {googleStatus?.connected ? 'Connected to Google My Business' : 'Not connected to Google My Business'}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    {googleStatus?.connected 
+                      ? 'You can respond to Google reviews directly from the platform'
+                      : 'Connect to enable review response functionality'
+                    }
+                  </div>
+                  {googleStatus?.connected && googleStatus.expiresAt && (
+                    <div className="text-xs text-muted-foreground mt-1">
+                      Access expires: {new Date(googleStatus.expiresAt).toLocaleDateString()}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center space-x-2">
+                {googleStatus?.connected ? (
+                  <>
+                    {googleStatus.businessManagementUrl && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => window.open(googleStatus.businessManagementUrl, '_blank')}
+                        data-testid="button-manage-google"
+                      >
+                        <ExternalLink className="h-4 w-4 mr-1" />
+                        Manage
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => disconnectGoogleMutation.mutate()}
+                      disabled={disconnectGoogleMutation.isPending}
+                      data-testid="button-disconnect-google"
+                    >
+                      Disconnect
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    onClick={handleConnectGoogle}
+                    disabled={!googleStatus?.canConnect || connectGoogleMutation.isPending}
+                    data-testid="button-connect-google"
+                  >
+                    {!googleStatus?.canConnect ? 'Configuration Required' : 'Connect Google My Business'}
+                  </Button>
+                )}
+              </div>
+            </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="ratingStyle">Customer Rating Style</Label>
-            <Select 
-              value={business.ratingStyle || "emoji"} 
-              onValueChange={handleUpdateRatingStyle}
-            >
-              <SelectTrigger data-testid="select-rating-style">
-                <SelectValue placeholder="Choose rating style" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="emoji">Happy/Sad Face</SelectItem>
-                <SelectItem value="stars">5-Star Rating</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              How customers will rate their experience: emoji faces or traditional star ratings
-            </p>
-          </div>
+            <div className="space-y-2">
+              <Label htmlFor="google-review-url">Google Review Collection URL</Label>
+              <Input
+                id="google-review-url"
+                placeholder="https://g.page/r/YOUR_BUSINESS_ID/review"
+                value={business.googleReviewUrl || ""}
+                onChange={(e) => handleUpdateGoogleReviewUrl(e.target.value)}
+                data-testid="input-google-review-url"
+              />
+              <p className="text-sm text-muted-foreground">
+                Your Google Business Profile review collection link
+              </p>
+            </div>
+          </CardContent>
+        </Card>
 
-          <div className="space-y-2">
-            <Label htmlFor="ratingThreshold">Rating Threshold for Reviews</Label>
-            <Input
-              id="ratingThreshold"
-              type="number"
-              min="1"
-              max="5"
-              defaultValue={business.ratingThreshold || 4}
-              onBlur={(e) => handleUpdateRatingThreshold(parseInt(e.target.value) || 4)}
-              data-testid="input-rating-threshold"
-            />
-            <p className="text-xs text-muted-foreground">
-              Only customers who rate their experience at or above this threshold will be asked to leave public reviews (1-5 stars)
-            </p>
-          </div>
-        </CardContent>
-      </Card>
-      </main>
+        {/* DataForSEO Integration */}
+        <Card data-testid="card-dataforseo-integration">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <Database className="mr-2 h-5 w-5" />
+              DataForSEO Integration
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="flex items-center justify-between p-4 border rounded-lg">
+              <div className="flex items-center space-x-3">
+                <div className="w-3 h-3 rounded-full bg-green-500" />
+                <div>
+                  <div className="font-medium">DataForSEO Connected</div>
+                  <div className="text-sm text-muted-foreground">
+                    Automatically imports reviews from Google and TripAdvisor
+                  </div>
+                  {business.lastSyncDate && (
+                    <div className="text-xs text-muted-foreground mt-1">
+                      Last sync: {new Date(business.lastSyncDate).toLocaleDateString()}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <Badge variant="secondary">Active</Badge>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <Label>Google Reviews</Label>
+                <div className="text-2xl font-bold">{business.googleReviewCount || 0}</div>
+                <p className="text-sm text-muted-foreground">Total available reviews</p>
+              </div>
+              <div className="space-y-2">
+                <Label>TripAdvisor Reviews</Label>
+                <div className="text-2xl font-bold">{business.tripadvisorReviewCount || 0}</div>
+                <p className="text-sm text-muted-foreground">Total available reviews</p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="tripadvisor-review-url">TripAdvisor Review Collection URL</Label>
+              <Input
+                id="tripadvisor-review-url"
+                placeholder="https://www.tripadvisor.com/UserReviewEdit-..."
+                value={business.tripadvisorReviewUrl || ""}
+                onChange={(e) => handleUpdateTripAdvisorReviewUrl(e.target.value)}
+                data-testid="input-tripadvisor-review-url"
+              />
+              <p className="text-sm text-muted-foreground">
+                Your TripAdvisor review collection link
+              </p>
+            </div>
+
+            {business.placeId && (
+              <div className="space-y-2">
+                <Label>Google Place ID</Label>
+                <div className="font-mono text-sm bg-muted p-2 rounded">
+                  {business.placeId}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Used for enhanced Google integration
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Zapier Integration */}
+        <Card data-testid="card-zapier-integration">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <Zap className="mr-2 h-5 w-5" />
+              Zapier Integration
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="flex items-center justify-between p-4 border rounded-lg">
+              <div className="flex items-center space-x-3">
+                <div className={`w-3 h-3 rounded-full ${business.webhookUrl ? 'bg-green-500' : 'bg-gray-400'}`} />
+                <div>
+                  <div className="font-medium">
+                    {business.webhookUrl ? 'Webhook Configured' : 'No Webhook Configured'}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    Connect to Zapier for automated workflows
+                  </div>
+                </div>
+              </div>
+              {business.webhookUrl && <Badge variant="secondary">Active</Badge>}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="webhook-url">Webhook URL</Label>
+              <Input
+                id="webhook-url"
+                placeholder="https://hooks.zapier.com/hooks/catch/..."
+                value={business.webhookUrl || ""}
+                onChange={(e) => handleUpdateWebhookUrl(e.target.value)}
+                data-testid="input-webhook-url"
+              />
+              <p className="text-sm text-muted-foreground">
+                Zapier webhook URL for automated integrations
+              </p>
+            </div>
+
+            <Alert>
+              <Webhook className="h-4 w-4" />
+              <AlertDescription>
+                Configure this webhook in Zapier to receive notifications when new testimonials are submitted,
+                reviews are imported, or other events occur in your review management platform.
+              </AlertDescription>
+            </Alert>
+          </CardContent>
+        </Card>
+
+        {/* API & Security */}
+        <Card data-testid="card-api-security">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <Shield className="mr-2 h-5 w-5" />
+              API & Security
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="space-y-2">
+                <Label>Business ID</Label>
+                <div className="font-mono text-sm bg-muted p-2 rounded">
+                  {business.id}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Use this ID for API integrations
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label>Created Date</Label>
+                <div className="text-sm">
+                  {new Date(business.createdAt).toLocaleDateString()}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Account creation date
+                </p>
+              </div>
+            </div>
+
+            <Alert>
+              <Shield className="h-4 w-4" />
+              <AlertDescription>
+                All integrations use secure OAuth 2.0 or API key authentication. 
+                Your credentials are encrypted and stored securely.
+              </AlertDescription>
+            </Alert>
+          </CardContent>
+        </Card>
+
+        {/* Save Button */}
+        <div className="flex justify-end">
+          <Button
+            disabled={updateBusinessMutation.isPending}
+            data-testid="button-save-settings"
+          >
+            {updateBusinessMutation.isPending ? 'Saving...' : 'Settings Auto-Save'}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
