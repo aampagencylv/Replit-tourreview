@@ -79,6 +79,68 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     },
   });
 
+  // Reply to review mutation
+  const replyToReviewMutation = useMutation({
+    mutationFn: async ({ reviewId, replyText }: { reviewId: string; replyText: string }) => {
+      return apiRequest('POST', `/api/external-reviews/${reviewId}/reply`, { replyText });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      setReplyText('');
+      setReplyingToReview(null);
+      toast({
+        title: 'Success',
+        description: 'Reply posted successfully!',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to post reply. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Connect Google My Business mutation
+  const connectGoogleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('POST', `/api/businesses/${businessId}/connect-google`);
+    },
+    onSuccess: (data: any) => {
+      // Redirect to Google OAuth flow
+      window.location.href = data.authUrl;
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to initiate Google connection. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Disconnect Google My Business mutation
+  const disconnectGoogleMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('DELETE', `/api/businesses/${businessId}/disconnect-google`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'google-status'] });
+      toast({
+        title: 'Success',
+        description: 'Google My Business disconnected successfully.',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to disconnect Google My Business. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
 
   const handleApproveReview = (reviewId: string, approved: boolean) => {
     updateReviewMutation.mutate({
@@ -181,44 +243,24 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      {/* Header Navigation */}
-      <header className="border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50">
-        <div className="container mx-auto px-4 h-16">
-          <div className="flex items-center justify-between h-full">
+      {/* Header */}
+      <div className="border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div className="container mx-auto px-4 py-4">
+          <div className="flex items-center justify-between">
             <div className="flex items-center space-x-4">
-              <Link href="/" className="flex items-center space-x-2 hover:text-primary transition-colors" data-testid="link-back-to-dashboard">
-                <ArrowLeft className="h-5 w-5" />
-                <span className="font-medium">Back to Dashboard</span>
-              </Link>
+              <h1 className="text-2xl font-bold">Reviews</h1>
+              {business && (
+                <Badge variant="outline" className="text-sm">
+                  {business.name}
+                </Badge>
+              )}
             </div>
-            
-            <nav className="hidden md:flex items-center space-x-8">
-              <Link href="/" className="text-muted-foreground hover:text-primary transition-colors">Dashboard</Link>
-              <Link href="/reviews" className="text-foreground hover:text-primary transition-colors">Reviews</Link>
-              <a href="/contacts" className="text-muted-foreground hover:text-primary transition-colors">Contacts</a>
-              <a href="/test-business-search" className="text-muted-foreground hover:text-primary transition-colors">Test API</a>
-              <a href="#" className="text-muted-foreground hover:text-primary transition-colors">Analytics</a>
-              <a href="/settings" className="text-muted-foreground hover:text-primary transition-colors">Settings</a>
-            </nav>
-
-            <div className="flex items-center space-x-4">
-              <BusinessSelector />
-              <Button variant="ghost" size="sm">
-                <Bell className="h-4 w-4" />
-              </Button>
-              <div className="flex items-center space-x-2">
-                <Avatar className="h-8 w-8">
-                  <AvatarImage src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?ixlib=rb-4.0.3&auto=format&fit=crop&w=40&h=40" />
-                  <AvatarFallback>JD</AvatarFallback>
-                </Avatar>
-                <span className="text-sm font-medium text-foreground">John Doe</span>
-              </div>
-            </div>
+            <BusinessSelector />
           </div>
         </div>
-      </header>
+      </div>
 
-      <main className="container mx-auto px-4 py-8">
+      <div className="container mx-auto px-4 py-8">
         <div className="space-y-6">
           {/* Page Header */}
           <div className="flex items-center justify-between">
@@ -630,7 +672,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
         </TabsContent>
       </Tabs>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
