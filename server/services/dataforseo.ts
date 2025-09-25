@@ -79,115 +79,110 @@ export class DataForSEOService {
     return result;
   }
 
+  private async makeGetRequest(endpoint: string): Promise<any> {
+    const auth = Buffer.from(`${this.credentials.username}:${this.credentials.password}`).toString('base64');
+    
+    const response = await fetch(`https://api.dataforseo.com/v3/${endpoint}`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Basic ${auth}`,
+        'Content-Type': 'application/json'
+      }
+    });
+
+    if (!response.ok) {
+      throw new Error(`DataForSEO API error: ${response.status} ${response.statusText}`);
+    }
+
+    const result = await response.json();
+    
+    if (result.status_code !== 20000) {
+      throw new Error(`DataForSEO error: ${result.status_message}`);
+    }
+
+    return result;
+  }
+
   async getGoogleReviews(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
     try {
-      // Use the correct Google Maps Reviews endpoint with place_id
-      if (placeId) {
-        console.log(`Using Google Maps Reviews API for place ID: ${placeId}`);
-        try {
-          // Use the correct Google My Business Info endpoint with minimal parameters
-          const reviewsData = [{
-            place_id: placeId,
-            language_name: 'English',
-            location_name: 'United States'
-          }];
+      console.log(`Fetching Google reviews for: ${businessName} (Place ID: ${placeId})`);
+      
+      // Step 1: Post a task to get reviews using the correct DataForSEO API
+      const taskData = [{
+        location_name: location,
+        language_name: 'English',
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        depth: 100, // Get up to 100 reviews
+        sort_by: 'newest'
+      }];
 
-          console.log('Calling Google My Business Info API with data:', JSON.stringify(reviewsData, null, 2));
-          const reviewsResult = await this.makeRequest('business_data/google/my_business_info/live', reviewsData);
+      console.log('Posting Google Reviews task with data:', JSON.stringify(taskData, null, 2));
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', taskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        console.log('Failed to create Google Reviews task');
+        return [];
+      }
+
+      const taskId = taskResponse.tasks[0].id;
+      console.log(`Created task ID: ${taskId}, waiting for completion...`);
+      
+      // Step 2: Wait and retrieve results with proper completion detection
+      let attempts = 0;
+      const maxAttempts = 24; // Wait up to 2 minutes (24 * 5 seconds)
+      
+      while (attempts < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 5000)); // Wait 5 seconds
+        attempts++;
+        
+        try {
+          console.log(`Attempt ${attempts}: Retrieving task results...`);
+          const resultsResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${taskId}`);
           
-          console.log('Maps Reviews API response:', JSON.stringify(reviewsResult, null, 2));
+          const task = resultsResponse.tasks?.[0];
           
-          if (!reviewsResult.tasks?.[0]?.result?.[0]?.reviews) {
-            console.log('No reviews found with Maps Reviews API, falling back to search method');
-          } else {
-            const reviews: GoogleReviewResponse[] = reviewsResult.tasks[0].result[0].reviews;
-            console.log(`Found ${reviews.length} reviews using Maps Reviews API`);
+          // Check if task is completed (regardless of items count)
+          if (task?.status_code === 20000 && task?.result) {
+            const reviews: GoogleReviewResponse[] = task.result[0]?.items || [];
+            console.log(`Task completed: Retrieved ${reviews.length} Google reviews`);
             
-            return reviews.map((review): InsertExternalReview => ({
+            // Filter out reviews without review_id to ensure proper upserts
+            const validReviews = reviews.filter(review => review.review_id);
+            
+            return validReviews.map((review): InsertExternalReview => ({
               businessId: businessId,
               source: 'google',
-              sourceReviewId: review.review_id || `google-${Date.now()}-${Math.random()}`,
+              sourceReviewId: review.review_id!, // Now guaranteed to exist
               reviewerName: review.reviewer_name || 'Anonymous',
               reviewerAvatar: review.reviewer_image || null,
-              rating: review.rating || 5,
+              rating: review.rating || 3, // Default to neutral rating instead of positive
               reviewText: review.review_text || '',
               reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
               sourceUrl: review.source_url || null,
               isApproved: false,
               isPublished: false,
               tags: [],
-              sentiment: this.determineSentiment(review.rating || 5),
+              sentiment: this.determineSentiment(review.rating || 3),
               response: null,
               responseDate: null,
               metadata: JSON.stringify(review)
             }));
           }
-        } catch (mapsApiError) {
-          console.error('Error with Maps Reviews API:', mapsApiError);
-          console.log('Falling back to search method due to Maps API error');
+          
+          // Check for task failure (exclude queue/processing statuses)
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
+            console.log(`Task failed with status ${task.status_code}: ${task.status_message}`);
+            return [];
+          }
+          
+          console.log(`Attempt ${attempts}: Task still processing (status: ${task?.status_code || 'pending'}), waiting...`);
+        } catch (getError) {
+          console.log(`Attempt ${attempts}: Error retrieving results:`, getError);
         }
       }
-
-      // Fallback to original search method if no place ID or Maps API fails
-      console.log(`Falling back to search method for: ${businessName}`);
       
-      // First, search for the business
-      const searchData = [{
-        keyword: `${businessName} reviews`,
-        location_name: location,
-        language_name: 'English',
-        device: 'desktop',
-        os: 'windows'
-      }];
-
-      const searchResult = await this.makeRequest('serp/google/organic/live/advanced', searchData);
-      
-      if (!searchResult.tasks?.[0]?.result?.[0]?.items) {
-        return [];
-      }
-
-      // Look for Google Business Profile in results
-      const businessResult = searchResult.tasks[0].result[0].items.find((item: any) => 
-        item.type === 'local_pack' || item.type === 'knowledge_graph'
-      );
-
-      if (!businessResult) {
-        return [];
-      }
-
-      // Get business data with reviews
-      const businessDataRequest = [{
-        keyword: businessName,
-        location_name: location,
-        language_name: 'English'
-      }];
-
-      const businessData = await this.makeRequest('business_data/google/my_business_info/live', businessDataRequest);
-      
-      if (!businessData.tasks?.[0]?.result?.[0]?.reviews) {
-        return [];
-      }
-
-      const reviews: GoogleReviewResponse[] = businessData.tasks[0].result[0].reviews;
-
-      return reviews.map((review): InsertExternalReview => ({
-        businessId: businessId,
-        source: 'google',
-        sourceReviewId: review.review_id || `google-${Date.now()}-${Math.random()}`,
-        reviewerName: review.reviewer_name || 'Anonymous',
-        reviewerAvatar: review.reviewer_image || null,
-        rating: review.rating || 5,
-        reviewText: review.review_text || '',
-        reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
-        sourceUrl: review.source_url || null,
-        isApproved: false,
-        isPublished: false,
-        tags: [],
-        sentiment: this.determineSentiment(review.rating || 5),
-        response: null,
-        responseDate: null,
-        metadata: JSON.stringify(review)
-      }));
+      console.log('Task did not complete within timeout period');
+      return [];
 
     } catch (error) {
       console.error('Error fetching Google reviews:', error);
@@ -197,63 +192,84 @@ export class DataForSEOService {
 
   async getTripAdvisorReviews(businessId: string, businessName: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
     try {
-      // Search for TripAdvisor business page
-      const searchData = [{
-        keyword: `${businessName} tripadvisor reviews`,
+      console.log(`Fetching TripAdvisor reviews for: ${businessName}`);
+      
+      // Step 1: Post a task to get TripAdvisor reviews using the correct DataForSEO API
+      const taskData = [{
         location_name: location,
         language_name: 'English',
-        device: 'desktop',
-        os: 'windows'
+        keyword: businessName,
+        depth: 100,
+        sort_by: 'newest'
       }];
 
-      const searchResult = await this.makeRequest('serp/google/organic/live/advanced', searchData);
+      console.log('Posting TripAdvisor Reviews task with data:', JSON.stringify(taskData, null, 2));
+      const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', taskData);
       
-      if (!searchResult.tasks?.[0]?.result?.[0]?.items) {
+      if (!taskResponse.tasks?.[0]?.id) {
+        console.log('Failed to create TripAdvisor Reviews task');
         return [];
       }
 
-      // Find TripAdvisor URL
-      const tripAdvisorResult = searchResult.tasks[0].result[0].items.find((item: any) => 
-        item.domain && item.domain.includes('tripadvisor')
-      );
-
-      if (!tripAdvisorResult?.url) {
-        return [];
-      }
-
-      // Get TripAdvisor reviews using business data
-      const tripAdvisorRequest = [{
-        url: tripAdvisorResult.url,
-        location_name: location,
-        language_name: 'English'
-      }];
-
-      const tripAdvisorData = await this.makeRequest('business_data/tripadvisor/reviews/live', tripAdvisorRequest);
+      const taskId = taskResponse.tasks[0].id;
+      console.log(`Created TripAdvisor task ID: ${taskId}, waiting for completion...`);
       
-      if (!tripAdvisorData.tasks?.[0]?.result?.[0]?.reviews) {
-        return [];
+      // Step 2: Wait and retrieve results with proper completion detection
+      let attempts = 0;
+      const maxAttempts = 24; // Wait up to 2 minutes
+      
+      while (attempts < maxAttempts) {
+        await new Promise(resolve => setTimeout(resolve, 5000)); // Wait 5 seconds
+        attempts++;
+        
+        try {
+          console.log(`Attempt ${attempts}: Retrieving TripAdvisor task results...`);
+          const resultsResponse = await this.makeGetRequest(`business_data/tripadvisor/reviews/task_get/${taskId}`);
+          
+          const task = resultsResponse.tasks?.[0];
+          
+          // Check if task is completed (regardless of items count)
+          if (task?.status_code === 20000 && task?.result) {
+            const reviews: TripAdvisorReviewResponse[] = task.result[0]?.items || [];
+            console.log(`TripAdvisor task completed: Retrieved ${reviews.length} reviews`);
+            
+            // Filter out reviews without review_id to ensure proper upserts
+            const validReviews = reviews.filter(review => review.review_id);
+            
+            return validReviews.map((review): InsertExternalReview => ({
+              businessId: businessId,
+              source: 'tripadvisor',
+              sourceReviewId: review.review_id!, // Now guaranteed to exist
+              reviewerName: review.reviewer_name || 'Anonymous',
+              reviewerAvatar: review.reviewer_image || null,
+              rating: review.rating || 3, // Default to neutral rating instead of positive
+              reviewText: review.review_text || '',
+              reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+              sourceUrl: review.source_url || null,
+              isApproved: false,
+              isPublished: false,
+              tags: [],
+              sentiment: this.determineSentiment(review.rating || 3),
+              response: null,
+              responseDate: null,
+              metadata: JSON.stringify(review)
+            }));
+          }
+          
+          // Check for task failure (exclude queue/processing statuses)
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
+            console.log(`TripAdvisor task failed with status ${task.status_code}: ${task.status_message}`);
+            return [];
+          }
+          
+          console.log(`Attempt ${attempts}: TripAdvisor task still processing (status: ${task?.status_code || 'pending'}), waiting...`);
+        } catch (getError) {
+          console.log(`Attempt ${attempts}: Error retrieving TripAdvisor results:`, getError);
+        }
       }
-
-      const reviews: TripAdvisorReviewResponse[] = tripAdvisorData.tasks[0].result[0].reviews;
-
-      return reviews.map((review): InsertExternalReview => ({
-        businessId: businessId,
-        source: 'tripadvisor',
-        sourceReviewId: review.review_id || `tripadvisor-${Date.now()}-${Math.random()}`,
-        reviewerName: review.reviewer_name || 'Anonymous',
-        reviewerAvatar: review.reviewer_image || null,
-        rating: review.rating || 5,
-        reviewText: review.review_text || '',
-        reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
-        sourceUrl: review.source_url || tripAdvisorResult.url,
-        isApproved: false,
-        isPublished: false,
-        tags: [],
-        sentiment: this.determineSentiment(review.rating || 5),
-        response: null,
-        responseDate: null,
-        metadata: JSON.stringify(review)
-      }));
+      
+      console.log('TripAdvisor task did not complete within timeout period');
+      return [];
 
     } catch (error) {
       console.error('Error fetching TripAdvisor reviews:', error);
