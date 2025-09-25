@@ -4,13 +4,14 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Video, Plus, Link, BarChart, Heart, Code, Share, Bell, ArrowUp, Play, Download, Star } from "lucide-react";
+import { Video, Plus, Link as LinkIcon, BarChart, Heart, Code, Share, Bell, ArrowUp, Play, Download, Star } from "lucide-react";
+import { Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import CampaignForm from "@/components/campaign-form";
 import VideoPlayer from "@/components/video-player";
 import EmbedCodeGenerator from "@/components/embed-code-generator";
 import { useToast } from "@/hooks/use-toast";
-import type { Campaign, Testimonial, ThankYouVideo, Business } from "@shared/schema";
+import type { Campaign, Testimonial, ThankYouVideo, Business, ExternalReview } from "@shared/schema";
 
 interface DashboardProps {
   businessId: string;
@@ -38,12 +39,13 @@ export default function Dashboard({ businessId }: DashboardProps) {
     queryKey: ['/api/businesses', businessId, 'testimonials'],
   });
 
+  // Fetch external reviews for recent reviews section
+  const { data: externalReviews = [] } = useQuery<ExternalReview[]>({
+    queryKey: ['/api/businesses', businessId, 'external-reviews'],
+  });
+
   // Calculate stats
   const totalTestimonials = testimonials.length;
-  const activeCampaigns = campaigns.filter((c: Campaign) => c.isActive).length;
-  const thisMonth = testimonials.filter((t: Testimonial) => 
-    new Date(t.createdAt).getMonth() === new Date().getMonth()
-  ).length;
 
   const handlePlayTestimonial = (testimonial: Testimonial) => {
     setSelectedTestimonial(testimonial);
@@ -107,73 +109,148 @@ export default function Dashboard({ businessId }: DashboardProps) {
           <p className="text-muted-foreground">Manage your video testimonial campaigns</p>
         </div>
 
-        {/* Stats Cards */}
+        {/* Review Analytics Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          <Card>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Total Testimonials</p>
-                  <p className="text-2xl font-bold text-foreground">{totalTestimonials}</p>
-                </div>
-                <div className="h-12 w-12 bg-primary/10 rounded-lg flex items-center justify-center">
-                  <Video className="h-6 w-6 text-primary" />
-                </div>
-              </div>
-              <p className="text-xs text-accent mt-2 flex items-center">
-                <ArrowUp className="h-3 w-3 mr-1" />
-                +12% from last month
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Active Campaigns</p>
-                  <p className="text-2xl font-bold text-foreground">{activeCampaigns}</p>
-                </div>
-                <div className="h-12 w-12 bg-accent/10 rounded-lg flex items-center justify-center">
-                  <BarChart className="h-6 w-6 text-accent" />
-                </div>
-              </div>
-              <p className="text-xs text-muted-foreground mt-2">2 ending this week</p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-muted-foreground">Response Rate</p>
-                  <p className="text-2xl font-bold text-foreground">73%</p>
-                </div>
-                <div className="h-12 w-12 bg-yellow-500/10 rounded-lg flex items-center justify-center">
-                  <BarChart className="h-6 w-6 text-yellow-600" />
-                </div>
-              </div>
-              <p className="text-xs text-accent mt-2 flex items-center">
-                <ArrowUp className="h-3 w-3 mr-1" />
-                +5% improvement
-              </p>
-            </CardContent>
-          </Card>
-
           <Card>
             <CardContent className="p-6">
               <div className="flex items-center justify-between">
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">Total Reviews</p>
                   <p className="text-2xl font-bold text-foreground" data-testid="text-dashboard-total-reviews">
-                    {business ? (business.googleReviewCount || 0) + (business.tripadvisorReviewCount || 0) : 0}
+                    {business ? (business.googleReviewCount || 0) + (business.tripadvisorReviewCount || 0) + totalTestimonials : totalTestimonials}
+                  </p>
+                </div>
+                <div className="h-12 w-12 bg-blue-500/10 rounded-lg flex items-center justify-center">
+                  <Star className="h-6 w-6 text-blue-600" />
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">All platforms combined</p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Google Reviews</p>
+                  <p className="text-2xl font-bold text-foreground" data-testid="text-dashboard-google-reviews">
+                    {business?.googleReviewCount || 0}
+                  </p>
+                </div>
+                <div className="h-12 w-12 bg-red-500/10 rounded-lg flex items-center justify-center">
+                  <svg className="h-6 w-6 text-red-600" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                    <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                    <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                    <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                  </svg>
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">From Google My Business</p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">TripAdvisor Reviews</p>
+                  <p className="text-2xl font-bold text-foreground" data-testid="text-dashboard-tripadvisor-reviews">
+                    {business?.tripadvisorReviewCount || 0}
                   </p>
                 </div>
                 <div className="h-12 w-12 bg-green-500/10 rounded-lg flex items-center justify-center">
-                  <Star className="h-6 w-6 text-green-600" />
+                  <svg className="h-6 w-6 text-green-600" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12.006 4.295c-2.67 0-5.338 1.847-5.338 5.505 0 3.357 2.24 6.142 5.338 6.142 3.098 0 5.338-2.785 5.338-6.142 0-3.658-2.668-5.505-5.338-5.505zM12.006 14.23c-2.434 0-3.626-2.434-3.626-4.43 0-2.434 1.192-3.626 3.626-3.626s3.626 1.192 3.626 3.626c0 1.996-1.192 4.43-3.626 4.43z"/>
+                    <circle cx="7.787" cy="9.42" r="2.235"/>
+                    <circle cx="16.213" cy="9.42" r="2.235"/>
+                  </svg>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">Google + TripAdvisor reviews</p>
+              <p className="text-xs text-muted-foreground mt-2">From TripAdvisor</p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-muted-foreground">Video Reviews</p>
+                  <p className="text-2xl font-bold text-foreground" data-testid="text-dashboard-video-reviews">
+                    {totalTestimonials}
+                  </p>
+                </div>
+                <div className="h-12 w-12 bg-purple-500/10 rounded-lg flex items-center justify-center">
+                  <Video className="h-6 w-6 text-purple-600" />
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">Video testimonials</p>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Recent Reviews Section */}
+        <div className="mb-8">
+          <Card>
+            <CardHeader>
+              <CardTitle>Recent Reviews</CardTitle>
+              <p className="text-sm text-muted-foreground">Latest reviews from all platforms</p>
+            </CardHeader>
+            <CardContent>
+              {externalReviews.length === 0 ? (
+                <div className="text-center py-8">
+                  <p className="text-muted-foreground">No reviews yet. Sync reviews to see them here!</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {externalReviews
+                    .sort((a, b) => new Date(b.reviewDate).getTime() - new Date(a.reviewDate).getTime())
+                    .slice(0, 5)
+                    .map((review) => (
+                      <div key={review.id} className="border border-border rounded-lg p-4 hover:bg-muted/50 transition-colors">
+                        <div className="flex items-start justify-between">
+                          <div className="flex-1">
+                            <div className="flex items-center space-x-3 mb-2">
+                              <div className="flex items-center">
+                                {[...Array(5)].map((_, i) => (
+                                  <Star
+                                    key={i}
+                                    className={`h-4 w-4 ${
+                                      i < Math.round(review.rating) ? 'text-yellow-400 fill-current' : 'text-muted-foreground'
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                              <Badge variant="outline" className="text-xs">
+                                {review.source === 'google' ? 'Google' : review.source === 'tripadvisor' ? 'TripAdvisor' : review.source}
+                              </Badge>
+                              <span className="text-xs text-muted-foreground">
+                                {new Date(review.reviewDate).toLocaleDateString()}
+                              </span>
+                            </div>
+                            <h4 className="font-medium text-foreground mb-1">{review.reviewerName}</h4>
+                            <p className="text-sm text-muted-foreground line-clamp-2">{review.reviewText}</p>
+                            <div className="flex items-center space-x-2 mt-2">
+                              <Badge variant={review.isApproved ? "default" : "secondary"}>
+                                {review.isApproved ? "Approved" : "Pending"}
+                              </Badge>
+                              {review.isPublished && (
+                                <Badge variant="outline">Published</Badge>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
+              {externalReviews.length > 5 && (
+                <div className="mt-4 text-center">
+                  <Button variant="outline" asChild>
+                    <Link href="/reviews" data-testid="button-view-all-reviews">View All Reviews</Link>
+                  </Button>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
@@ -237,7 +314,7 @@ export default function Dashboard({ businessId }: DashboardProps) {
                               onClick={() => copyLink(campaign.id)}
                               data-testid={`button-copy-link-${campaign.id}`}
                             >
-                              <Link className="h-4 w-4" />
+                              <LinkIcon className="h-4 w-4" />
                             </Button>
                             <Button variant="ghost" size="sm">
                               <BarChart className="h-4 w-4" />
