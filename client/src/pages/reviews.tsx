@@ -498,17 +498,21 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
                       </Alert>
                     )}
                   </div>
-                  {googleStatus.canConnect && (
-                    <Button
-                      onClick={handleConnectGoogle}
-                      disabled={connectGoogleMutation.isPending}
-                      className="bg-blue-600 hover:bg-blue-700"
-                      data-testid="button-connect-google"
-                    >
-                      <LinkIcon className="h-4 w-4 mr-1" />
-                      Connect Google My Business
-                    </Button>
-                  )}
+                  <Button
+                    onClick={googleStatus.canConnect ? handleConnectGoogle : () => {
+                      toast({
+                        title: 'Configuration Required',
+                        description: 'Google My Business integration is not configured. Please contact support to enable this feature.',
+                        variant: 'destructive',
+                      });
+                    }}
+                    disabled={connectGoogleMutation.isPending || !googleStatus.canConnect}
+                    className={googleStatus.canConnect ? "bg-blue-600 hover:bg-blue-700" : "bg-gray-400"}
+                    data-testid="button-connect-google"
+                  >
+                    <LinkIcon className="h-4 w-4 mr-1" />
+                    {googleStatus.canConnect ? 'Connect Google My Business' : 'Configuration Required'}
+                  </Button>
                 </div>
               )}
             </div>

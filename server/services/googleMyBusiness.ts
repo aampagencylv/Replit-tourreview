@@ -51,7 +51,7 @@ export class GoogleMyBusinessService {
   private credentials: GoogleOAuthCredentials;
   private baseUrl = 'https://mybusinessbusinessinformation.googleapis.com/v1';
   private accountsUrl = 'https://mybusinessaccountmanagement.googleapis.com/v1';
-  private reviewsUrl = 'https://mybusiness.googleapis.com/v4';
+  private reviewsUrl = 'https://businessprofile.googleapis.com/v1';
 
   constructor() {
     this.credentials = {
