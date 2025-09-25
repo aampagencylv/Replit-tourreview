@@ -1,8 +1,8 @@
-# Video Testimonial Platform
+# Review Management Platform
 
 ## Overview
 
-This is a full-stack video testimonial collection platform built with a modern tech stack. The application allows businesses to create testimonial campaigns, collect video testimonials from customers, and manage their testimonial content. The platform features a React frontend with shadcn/ui components, an Express.js backend, and PostgreSQL database with Drizzle ORM.
+This is a comprehensive review management platform that integrates DataForSEO to pull customer reviews from Google and TripAdvisor, featuring VideoAsk-style video testimonial collection with VSR-style rating-based routing, review management dashboard, Google My Business lookup for onboarding, and embeddable review showcase widgets. The platform includes complete Google My Business review response functionality with OAuth 2.0 integration, allowing businesses to reply to Google reviews directly from the platform. Built with React frontend using shadcn/ui components, Express.js backend, and PostgreSQL database with Drizzle ORM.
 
 ## User Preferences
 
@@ -64,8 +64,28 @@ Preferred communication style: Simple, everyday language.
 - **Tailwind CSS**: Utility-first CSS framework with custom design system
 - **shadcn/ui**: Pre-built component library built on Radix UI
 
+### Review Management & External APIs
+- **DataForSEO Integration**: Business lookup and review sync from Google and TripAdvisor (requires DATAFORSEO_LOGIN)
+- **Google My Business API**: Complete OAuth 2.0 integration for review response functionality
+  - **Business Profile API v1**: Latest production-ready Google API endpoints
+  - **OAuth Credentials Required**: GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (pending setup)
+  - **Redirect URI Configuration**: Must match Google OAuth client setup
+  - **Scopes**: business.manage for review response functionality
+- **Token Management**: Secure OAuth token storage with automatic refresh handling
+- **CSRF Protection**: Server-side OAuth state management for security
+
 ### Development Tools
 - **Replit Integration**: Cartographer and dev banner plugins for Replit environment
 - **TypeScript**: Full type safety across frontend, backend, and shared code
 - **ESBuild**: Fast bundling for production builds
 - **PostCSS**: CSS processing with Tailwind and Autoprefixer
+
+## Recent Changes
+
+### September 25, 2025 - Google My Business Review Response Integration
+- **Complete OAuth 2.0 Implementation**: Secure Google authentication flow for business accounts
+- **Review Response Functionality**: Direct reply capability to Google reviews from platform
+- **Production-Ready API Integration**: Updated to Google Business Profile API v1 (latest)
+- **Security Features**: CSRF protection, token refresh, proper scope limitation
+- **User Interface Enhancements**: Connection status display, reply dialogs, existing response viewing
+- **Pending Configuration**: Awaiting Google OAuth credentials (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
