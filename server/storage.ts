@@ -6,7 +6,11 @@ import {
   type Contact, type InsertContact,
   type TestimonialRequest, type InsertTestimonialRequest,
   type AutomationSchedule, type InsertAutomationSchedule,
-  businesses, campaigns, testimonials, thankYouVideos, contacts, testimonialRequests, automationSchedules
+  type ExternalReview, type InsertExternalReview,
+  type ReviewWidget, type InsertReviewWidget,
+  type ReviewSyncJob, type InsertReviewSyncJob,
+  businesses, campaigns, testimonials, thankYouVideos, contacts, testimonialRequests, automationSchedules,
+  externalReviews, reviewWidgets, reviewSyncJobs
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { drizzle } from "drizzle-orm/neon-http";
@@ -58,6 +62,27 @@ export interface IStorage {
   createAutomationSchedule(schedule: InsertAutomationSchedule): Promise<AutomationSchedule>;
   updateAutomationSchedule(id: string, updates: Partial<AutomationSchedule>): Promise<AutomationSchedule | undefined>;
   deleteAutomationSchedule(id: string): Promise<boolean>;
+  
+  // External Review methods
+  getExternalReview(id: string): Promise<ExternalReview | undefined>;
+  getExternalReviewsByBusiness(businessId: string): Promise<ExternalReview[]>;
+  getExternalReviewsBySource(businessId: string, source: string): Promise<ExternalReview[]>;
+  createExternalReview(review: InsertExternalReview): Promise<ExternalReview>;
+  updateExternalReview(id: string, updates: Partial<ExternalReview>): Promise<ExternalReview | undefined>;
+  deleteExternalReview(id: string): Promise<boolean>;
+  
+  // Review Widget methods
+  getReviewWidget(id: string): Promise<ReviewWidget | undefined>;
+  getReviewWidgetsByBusiness(businessId: string): Promise<ReviewWidget[]>;
+  createReviewWidget(widget: InsertReviewWidget): Promise<ReviewWidget>;
+  updateReviewWidget(id: string, updates: Partial<ReviewWidget>): Promise<ReviewWidget | undefined>;
+  deleteReviewWidget(id: string): Promise<boolean>;
+  
+  // Review Sync Job methods
+  getReviewSyncJob(id: string): Promise<ReviewSyncJob | undefined>;
+  getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]>;
+  createReviewSyncJob(job: InsertReviewSyncJob): Promise<ReviewSyncJob>;
+  updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -257,6 +282,9 @@ export class MemStorage implements IStorage {
   private contacts: Map<string, Contact>;
   private testimonialRequests: Map<string, TestimonialRequest>;
   private automationSchedules: Map<string, AutomationSchedule>;
+  private externalReviews: Map<string, ExternalReview>;
+  private reviewWidgets: Map<string, ReviewWidget>;
+  private reviewSyncJobs: Map<string, ReviewSyncJob>;
 
   constructor() {
     this.businesses = new Map();
@@ -266,6 +294,9 @@ export class MemStorage implements IStorage {
     this.contacts = new Map();
     this.testimonialRequests = new Map();
     this.automationSchedules = new Map();
+    this.externalReviews = new Map();
+    this.reviewWidgets = new Map();
+    this.reviewSyncJobs = new Map();
   }
 
   // Business methods
@@ -550,6 +581,116 @@ export class MemStorage implements IStorage {
 
   async deleteAutomationSchedule(id: string): Promise<boolean> {
     return this.automationSchedules.delete(id);
+  }
+
+  // External Review methods
+  async getExternalReview(id: string): Promise<ExternalReview | undefined> {
+    return this.externalReviews.get(id);
+  }
+
+  async getExternalReviewsByBusiness(businessId: string): Promise<ExternalReview[]> {
+    return Array.from(this.externalReviews.values()).filter(
+      (review) => review.businessId === businessId
+    );
+  }
+
+  async getExternalReviewsBySource(businessId: string, source: string): Promise<ExternalReview[]> {
+    return Array.from(this.externalReviews.values()).filter(
+      (review) => review.businessId === businessId && review.source === source
+    );
+  }
+
+  async createExternalReview(insertReview: InsertExternalReview): Promise<ExternalReview> {
+    const id = randomUUID();
+    const review: ExternalReview = {
+      ...insertReview,
+      id,
+      lastSyncedAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.externalReviews.set(id, review);
+    return review;
+  }
+
+  async updateExternalReview(id: string, updates: Partial<ExternalReview>): Promise<ExternalReview | undefined> {
+    const review = this.externalReviews.get(id);
+    if (!review) return undefined;
+    
+    const updatedReview = { ...review, ...updates, updatedAt: new Date() };
+    this.externalReviews.set(id, updatedReview);
+    return updatedReview;
+  }
+
+  async deleteExternalReview(id: string): Promise<boolean> {
+    return this.externalReviews.delete(id);
+  }
+
+  // Review Widget methods
+  async getReviewWidget(id: string): Promise<ReviewWidget | undefined> {
+    return this.reviewWidgets.get(id);
+  }
+
+  async getReviewWidgetsByBusiness(businessId: string): Promise<ReviewWidget[]> {
+    return Array.from(this.reviewWidgets.values()).filter(
+      (widget) => widget.businessId === businessId
+    );
+  }
+
+  async createReviewWidget(insertWidget: InsertReviewWidget): Promise<ReviewWidget> {
+    const id = randomUUID();
+    const widget: ReviewWidget = {
+      ...insertWidget,
+      id,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.reviewWidgets.set(id, widget);
+    return widget;
+  }
+
+  async updateReviewWidget(id: string, updates: Partial<ReviewWidget>): Promise<ReviewWidget | undefined> {
+    const widget = this.reviewWidgets.get(id);
+    if (!widget) return undefined;
+    
+    const updatedWidget = { ...widget, ...updates, updatedAt: new Date() };
+    this.reviewWidgets.set(id, updatedWidget);
+    return updatedWidget;
+  }
+
+  async deleteReviewWidget(id: string): Promise<boolean> {
+    return this.reviewWidgets.delete(id);
+  }
+
+  // Review Sync Job methods
+  async getReviewSyncJob(id: string): Promise<ReviewSyncJob | undefined> {
+    return this.reviewSyncJobs.get(id);
+  }
+
+  async getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]> {
+    return Array.from(this.reviewSyncJobs.values()).filter(
+      (job) => job.businessId === businessId
+    );
+  }
+
+  async createReviewSyncJob(insertJob: InsertReviewSyncJob): Promise<ReviewSyncJob> {
+    const id = randomUUID();
+    const job: ReviewSyncJob = {
+      ...insertJob,
+      id,
+      createdAt: new Date(),
+    };
+    this.reviewSyncJobs.set(id, job);
+    return job;
+  }
+
+  async updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined> {
+    const job = this.reviewSyncJobs.get(id);
+    if (!job) return undefined;
+    
+    const updatedJob = { ...job, ...updates };
+    this.reviewSyncJobs.set(id, updatedJob);
+    return updatedJob;
   }
 }
 

@@ -12,9 +12,12 @@ import {
   insertThankYouVideoSchema,
   insertContactSchema,
   insertTestimonialRequestSchema,
-  insertAutomationScheduleSchema
+  insertAutomationScheduleSchema,
+  insertExternalReviewSchema,
+  insertReviewSyncJobSchema
 } from "@shared/schema";
 import { sendTestimonialNotification, sendTestimonialRequest } from "./services/resend";
+import { dataForSEOService } from "./services/dataforseo";
 
 // Configure multer for file uploads
 const uploadStorage = multer.diskStorage({
@@ -635,6 +638,96 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  // External Reviews routes
+  app.get('/api/businesses/:businessId/external-reviews', async (req, res) => {
+    try {
+      const reviews = await storage.getExternalReviewsByBusiness(req.params.businessId);
+      res.json(reviews);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post('/api/businesses/:businessId/sync-reviews', async (req, res) => {
+    try {
+      const { source } = req.body;
+      const business = await storage.getBusiness(req.params.businessId);
+      
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // Create sync job
+      const syncJob = await storage.createReviewSyncJob({
+        businessId: req.params.businessId,
+        source,
+        status: 'running',
+        reviewsFound: 0,
+        reviewsImported: 0,
+        startedAt: new Date()
+      });
+
+      try {
+        // Sync reviews from DataForSEO
+        const reviewData = await dataForSEOService.syncBusinessReviews(
+          req.params.businessId, 
+          business.name, 
+          [source]
+        );
+
+        const reviews = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+        let importedCount = 0;
+
+        // Save reviews to database
+        for (const review of reviews) {
+          try {
+            await storage.createExternalReview(review);
+            importedCount++;
+          } catch (error) {
+            console.error('Error saving review:', error);
+          }
+        }
+
+        // Update sync job
+        await storage.updateReviewSyncJob(syncJob.id, {
+          status: 'completed',
+          reviewsFound: reviews.length,
+          reviewsImported: importedCount,
+          completedAt: new Date()
+        });
+
+        res.json({
+          success: true,
+          reviewsFound: reviews.length,
+          reviewsImported: importedCount
+        });
+      } catch (error: any) {
+        // Update sync job with error
+        await storage.updateReviewSyncJob(syncJob.id, {
+          status: 'failed',
+          errorMessage: error.message,
+          completedAt: new Date()
+        });
+        
+        throw error;
+      }
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.patch('/api/external-reviews/:reviewId', async (req, res) => {
+    try {
+      const review = await storage.updateExternalReview(req.params.reviewId, req.body);
+      if (!review) {
+        return res.status(404).json({ message: 'Review not found' });
+      }
+      res.json(review);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
     }
   });
 

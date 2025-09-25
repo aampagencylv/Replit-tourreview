@@ -1,0 +1,380 @@
+import { useState } from 'react';
+import { useQuery, useMutation } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { 
+  Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
+  Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin
+} from 'lucide-react';
+import { queryClient, apiRequest } from '@/lib/queryClient';
+import { useToast } from '@/hooks/use-toast';
+import type { ExternalReview, Business } from '@shared/schema';
+
+interface ReviewsPageProps {
+  businessId: string;
+}
+
+export default function ReviewsPage({ businessId }: ReviewsPageProps) {
+  const { toast } = useToast();
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedSource, setSelectedSource] = useState<string>('all');
+  const [selectedRating, setSelectedRating] = useState<string>('all');
+
+  const { data: business } = useQuery<Business>({
+    queryKey: ['/api/businesses', businessId],
+  });
+
+  const { data: reviews = [], isLoading } = useQuery<ExternalReview[]>({
+    queryKey: ['/api/businesses', businessId, 'external-reviews'],
+  });
+
+  const syncReviewsMutation = useMutation({
+    mutationFn: async (source: string) => {
+      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews`, { source });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      toast({
+        title: 'Success',
+        description: 'Reviews synced successfully!',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to sync reviews. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const updateReviewMutation = useMutation({
+    mutationFn: async ({ reviewId, updates }: { reviewId: string; updates: Partial<ExternalReview> }) => {
+      return apiRequest('PATCH', `/api/external-reviews/${reviewId}`, updates);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+    },
+  });
+
+  const handleApproveReview = (reviewId: string, approved: boolean) => {
+    updateReviewMutation.mutate({
+      reviewId,
+      updates: { isApproved: approved }
+    });
+  };
+
+  const handlePublishReview = (reviewId: string, published: boolean) => {
+    updateReviewMutation.mutate({
+      reviewId,
+      updates: { isPublished: published }
+    });
+  };
+
+  const filteredReviews = reviews.filter(review => {
+    const matchesSearch = review.reviewerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                         review.reviewText.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSource = selectedSource === 'all' || review.source === selectedSource;
+    const matchesRating = selectedRating === 'all' || review.rating.toString() === selectedRating;
+    
+    return matchesSearch && matchesSource && matchesRating;
+  });
+
+  const renderStars = (rating: number) => (
+    <div className="flex items-center gap-1">
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Star 
+          key={star} 
+          className={`h-4 w-4 ${star <= rating ? 'fill-yellow-400 text-yellow-400' : 'text-gray-300'}`}
+        />
+      ))}
+    </div>
+  );
+
+  const getSourceBadgeColor = (source: string) => {
+    switch (source) {
+      case 'google': return 'bg-blue-100 text-blue-800';
+      case 'tripadvisor': return 'bg-green-100 text-green-800';
+      case 'yelp': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Reviews</h1>
+          <p className="text-gray-600 dark:text-gray-400">
+            Manage reviews from Google, TripAdvisor, and other platforms
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            onClick={() => syncReviewsMutation.mutate('google')}
+            disabled={syncReviewsMutation.isPending}
+            className="bg-blue-600 hover:bg-blue-700"
+            data-testid="button-sync-google"
+          >
+            <Globe className="h-4 w-4 mr-2" />
+            Sync Google
+          </Button>
+          <Button
+            onClick={() => syncReviewsMutation.mutate('tripadvisor')}
+            disabled={syncReviewsMutation.isPending}
+            className="bg-green-600 hover:bg-green-700"
+            data-testid="button-sync-tripadvisor"
+          >
+            <MapPin className="h-4 w-4 mr-2" />
+            Sync TripAdvisor
+          </Button>
+        </div>
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Total Reviews</p>
+                <p className="text-2xl font-bold">{reviews.length}</p>
+              </div>
+              <MessageSquare className="h-8 w-8 text-blue-600" />
+            </div>
+          </CardContent>
+        </Card>
+        
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Approved</p>
+                <p className="text-2xl font-bold text-green-600">
+                  {reviews.filter(r => r.isApproved).length}
+                </p>
+              </div>
+              <Check className="h-8 w-8 text-green-600" />
+            </div>
+          </CardContent>
+        </Card>
+        
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Published</p>
+                <p className="text-2xl font-bold text-purple-600">
+                  {reviews.filter(r => r.isPublished).length}
+                </p>
+              </div>
+              <Eye className="h-8 w-8 text-purple-600" />
+            </div>
+          </CardContent>
+        </Card>
+        
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Avg Rating</p>
+                <p className="text-2xl font-bold text-yellow-600">
+                  {reviews.length > 0 ? 
+                    (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1) : 
+                    '0.0'
+                  }
+                </p>
+              </div>
+              <Star className="h-8 w-8 text-yellow-600" />
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Filters */}
+      <Card>
+        <CardContent className="p-4">
+          <div className="flex flex-col sm:flex-row gap-4">
+            <div className="flex-1">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
+                <Input
+                  placeholder="Search reviews..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="pl-10"
+                  data-testid="input-search-reviews"
+                />
+              </div>
+            </div>
+            
+            <select 
+              value={selectedSource}
+              onChange={(e) => setSelectedSource(e.target.value)}
+              className="px-3 py-2 border rounded-md"
+              data-testid="select-source-filter"
+            >
+              <option value="all">All Sources</option>
+              <option value="google">Google</option>
+              <option value="tripadvisor">TripAdvisor</option>
+              <option value="yelp">Yelp</option>
+            </select>
+            
+            <select 
+              value={selectedRating}
+              onChange={(e) => setSelectedRating(e.target.value)}
+              className="px-3 py-2 border rounded-md"
+              data-testid="select-rating-filter"
+            >
+              <option value="all">All Ratings</option>
+              <option value="5">5 Stars</option>
+              <option value="4">4 Stars</option>
+              <option value="3">3 Stars</option>
+              <option value="2">2 Stars</option>
+              <option value="1">1 Star</option>
+            </select>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Reviews List */}
+      <div className="space-y-4">
+        {filteredReviews.length === 0 ? (
+          <Card>
+            <CardContent className="p-8 text-center">
+              <MessageSquare className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
+                No reviews found
+              </h3>
+              <p className="text-gray-600 dark:text-gray-400">
+                Try syncing reviews from Google or TripAdvisor to get started.
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          filteredReviews.map((review) => (
+            <Card key={review.id} className="hover:shadow-md transition-shadow">
+              <CardContent className="p-6">
+                <div className="flex items-start justify-between">
+                  <div className="flex-1">
+                    <div className="flex items-center gap-3 mb-3">
+                      {review.reviewerAvatar && (
+                        <img 
+                          src={review.reviewerAvatar} 
+                          alt={review.reviewerName}
+                          className="w-10 h-10 rounded-full object-cover"
+                        />
+                      )}
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <h4 className="font-semibold text-gray-900 dark:text-white">
+                            {review.reviewerName}
+                          </h4>
+                          <Badge className={getSourceBadgeColor(review.source)}>
+                            {review.source.charAt(0).toUpperCase() + review.source.slice(1)}
+                          </Badge>
+                          {review.isApproved && (
+                            <Badge className="bg-green-100 text-green-800">
+                              <Check className="h-3 w-3 mr-1" />
+                              Approved
+                            </Badge>
+                          )}
+                          {review.isPublished && (
+                            <Badge className="bg-purple-100 text-purple-800">
+                              <Eye className="h-3 w-3 mr-1" />
+                              Published
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {renderStars(review.rating)}
+                          <span className="text-sm text-gray-500">
+                            {new Date(review.reviewDate).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    
+                    <p className="text-gray-700 dark:text-gray-300 mb-4 leading-relaxed">
+                      {review.reviewText}
+                    </p>
+                    
+                    <div className="flex items-center gap-2">
+                      {!review.isApproved ? (
+                        <Button
+                          size="sm"
+                          onClick={() => handleApproveReview(review.id, true)}
+                          className="bg-green-600 hover:bg-green-700"
+                          data-testid={`button-approve-${review.id}`}
+                        >
+                          <Check className="h-4 w-4 mr-1" />
+                          Approve
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleApproveReview(review.id, false)}
+                          data-testid={`button-unapprove-${review.id}`}
+                        >
+                          <X className="h-4 w-4 mr-1" />
+                          Unapprove
+                        </Button>
+                      )}
+                      
+                      {!review.isPublished ? (
+                        <Button
+                          size="sm"
+                          onClick={() => handlePublishReview(review.id, true)}
+                          className="bg-purple-600 hover:bg-purple-700"
+                          data-testid={`button-publish-${review.id}`}
+                        >
+                          <Eye className="h-4 w-4 mr-1" />
+                          Publish
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handlePublishReview(review.id, false)}
+                          data-testid={`button-unpublish-${review.id}`}
+                        >
+                          <EyeOff className="h-4 w-4 mr-1" />
+                          Unpublish
+                        </Button>
+                      )}
+                      
+                      {review.sourceUrl && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => window.open(review.sourceUrl!, '_blank')}
+                          data-testid={`button-view-original-${review.id}`}
+                        >
+                          <ExternalLink className="h-4 w-4 mr-1" />
+                          View Original
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

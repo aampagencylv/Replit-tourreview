@@ -104,6 +104,61 @@ export const automationSchedules = pgTable("automation_schedules", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });
 
+// External reviews from Google, TripAdvisor via DataForSEO
+export const externalReviews = pgTable("external_reviews", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  source: text("source").notNull(), // "google", "tripadvisor", "yelp", etc.
+  sourceReviewId: text("source_review_id").notNull(), // Original review ID from platform
+  reviewerName: text("reviewer_name").notNull(),
+  reviewerAvatar: text("reviewer_avatar"), // Profile image URL
+  rating: integer("rating").notNull(), // 1-5 stars
+  reviewText: text("review_text").notNull(),
+  reviewDate: timestamp("review_date").notNull(), // When review was posted
+  sourceUrl: text("source_url"), // Link to original review
+  isApproved: boolean("is_approved").default(false).notNull(), // Manual approval
+  isPublished: boolean("is_published").default(false).notNull(), // Show on website
+  tags: text("tags").array().default([]), // Custom tags for categorization
+  sentiment: text("sentiment"), // "positive", "negative", "neutral"
+  response: text("response"), // Business response to review
+  responseDate: timestamp("response_date"), // When business responded
+  metadata: text("metadata"), // JSON string for additional data
+  lastSyncedAt: timestamp("last_synced_at").defaultNow().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Review widgets for embedding on websites
+export const reviewWidgets = pgTable("review_widgets", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  name: text("name").notNull(),
+  widgetType: text("widget_type").notNull(), // "carousel", "grid", "list", "single"
+  settings: text("settings").notNull(), // JSON string with display settings
+  displayRating: integer("display_rating").default(3).notNull(), // Min rating to show
+  maxReviews: integer("max_reviews").default(10).notNull(),
+  sources: text("sources").array().default(["google", "tripadvisor"]), // Which sources to include
+  isActive: boolean("is_active").default(true).notNull(),
+  embedCode: text("embed_code"), // Generated HTML/JS embed code
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Review sync jobs for tracking DataForSEO imports
+export const reviewSyncJobs = pgTable("review_sync_jobs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  source: text("source").notNull(), // "google", "tripadvisor"
+  status: text("status").notNull().default("pending"), // "pending", "running", "completed", "failed"
+  reviewsFound: integer("reviews_found").default(0),
+  reviewsImported: integer("reviews_imported").default(0),
+  errorMessage: text("error_message"),
+  startedAt: timestamp("started_at"),
+  completedAt: timestamp("completed_at"),
+  nextSyncAt: timestamp("next_sync_at"), // For automatic syncing
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 export const insertBusinessSchema = createInsertSchema(businesses).omit({
   id: true,
   createdAt: true,
@@ -146,12 +201,36 @@ export const insertAutomationScheduleSchema = createInsertSchema(automationSched
   updatedAt: true,
 });
 
+export const insertExternalReviewSchema = createInsertSchema(externalReviews).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+  lastSyncedAt: true,
+});
+
+export const insertReviewWidgetSchema = createInsertSchema(reviewWidgets).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertReviewSyncJobSchema = createInsertSchema(reviewSyncJobs).omit({
+  id: true,
+  createdAt: true,
+});
+
 export type Business = typeof businesses.$inferSelect;
 export type InsertBusiness = z.infer<typeof insertBusinessSchema>;
 export type Campaign = typeof campaigns.$inferSelect;
 export type InsertCampaign = z.infer<typeof insertCampaignSchema>;
 export type Testimonial = typeof testimonials.$inferSelect;
 export type InsertTestimonial = z.infer<typeof insertTestimonialSchema>;
+export type ExternalReview = typeof externalReviews.$inferSelect;
+export type InsertExternalReview = z.infer<typeof insertExternalReviewSchema>;
+export type ReviewWidget = typeof reviewWidgets.$inferSelect;
+export type InsertReviewWidget = z.infer<typeof insertReviewWidgetSchema>;
+export type ReviewSyncJob = typeof reviewSyncJobs.$inferSelect;
+export type InsertReviewSyncJob = z.infer<typeof insertReviewSyncJobSchema>;
 export type ThankYouVideo = typeof thankYouVideos.$inferSelect;
 export type InsertThankYouVideo = z.infer<typeof insertThankYouVideoSchema>;
 export type Contact = typeof contacts.$inferSelect;
