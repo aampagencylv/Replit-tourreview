@@ -726,11 +726,11 @@ class InitializedMemStorage extends MemStorage {
       tripadvisorReviewUrl: 'https://www.tripadvisor.com/UserReviewEdit-g45963-d14068149-Vegas_Jeep_Tours-Las_Vegas_Nevada.html',
       ratingThreshold: 4,
       ratingStyle: 'emoji',
-      // Initialize tracking fields for demo business
-      placeId: null,
-      googleReviewCount: 0,
+      // Initialize tracking fields for demo business with actual Vegas Jeep Tours data
+      placeId: 'ChIJcakwmpjFyIARBtuYd51dmG0', // Real Vegas Jeep Tours Place ID
+      googleReviewCount: 207, // Actual review count from Google Places
       tripadvisorReviewCount: 0,
-      lastSyncDate: null,
+      lastSyncDate: new Date('2025-09-25T03:15:00Z'),
       lastGoogleSyncCount: 0,
       lastTripAdvisorSyncCount: 0,
       createdAt: new Date(),

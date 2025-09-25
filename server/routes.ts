@@ -698,9 +698,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       console.log(`Starting lightweight sync for ${business.name} - getting review count + 10 recent reviews`);
       
-      // Extract placeId from Google review URL if available
-      const placeId = business.googleReviewUrl ? 
-        extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
+      // Use business.placeId directly if available, otherwise try to extract from URL
+      const placeId = business.placeId || 
+        (business.googleReviewUrl ? extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined);
       
       const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
         req.params.businessId, 
@@ -757,9 +757,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try {
         console.log(`Starting comprehensive sync for ${business.name} - processing all ${source} reviews`);
         
-        // Extract placeId and previous counts for incremental sync
-        const placeId = business.googleReviewUrl ? 
-          extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
+        // Use business.placeId directly if available, otherwise try to extract from URL
+        const placeId = business.placeId || 
+          (business.googleReviewUrl ? extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined);
         
         const previousCounts = {
           google: business.lastGoogleSyncCount || 0,

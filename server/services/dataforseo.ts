@@ -81,6 +81,55 @@ export class DataForSEOService {
 
   async getGoogleReviews(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
     try {
+      // Use the correct Google Maps Reviews endpoint with place_id
+      if (placeId) {
+        console.log(`Using Google Maps Reviews API for place ID: ${placeId}`);
+        try {
+          const reviewsData = [{
+            place_id: placeId,
+            language_name: 'English',
+            depth: 100 // Get up to 100 reviews
+          }];
+
+          console.log('Calling Maps Reviews API with data:', JSON.stringify(reviewsData, null, 2));
+          const reviewsResult = await this.makeRequest('business_data/google/reviews/live', reviewsData);
+          
+          console.log('Maps Reviews API response:', JSON.stringify(reviewsResult, null, 2));
+          
+          if (!reviewsResult.tasks?.[0]?.result?.[0]?.reviews) {
+            console.log('No reviews found with Maps Reviews API, falling back to search method');
+          } else {
+            const reviews: GoogleReviewResponse[] = reviewsResult.tasks[0].result[0].reviews;
+            console.log(`Found ${reviews.length} reviews using Maps Reviews API`);
+            
+            return reviews.map((review): InsertExternalReview => ({
+              businessId: businessId,
+              source: 'google',
+              sourceReviewId: review.review_id || `google-${Date.now()}-${Math.random()}`,
+              reviewerName: review.reviewer_name || 'Anonymous',
+              reviewerAvatar: review.reviewer_image || null,
+              rating: review.rating || 5,
+              reviewText: review.review_text || '',
+              reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+              sourceUrl: review.source_url || null,
+              isApproved: false,
+              isPublished: false,
+              tags: [],
+              sentiment: this.determineSentiment(review.rating || 5),
+              response: null,
+              responseDate: null,
+              metadata: JSON.stringify(review)
+            }));
+          }
+        } catch (mapsApiError) {
+          console.error('Error with Maps Reviews API:', mapsApiError);
+          console.log('Falling back to search method due to Maps API error');
+        }
+      }
+
+      // Fallback to original search method if no place ID or Maps API fails
+      console.log(`Falling back to search method for: ${businessName}`);
+      
       // First, search for the business
       const searchData = [{
         keyword: `${businessName} reviews`,
