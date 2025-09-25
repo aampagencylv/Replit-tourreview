@@ -35,6 +35,7 @@ function Router() {
       <Route path="/" component={() => <Dashboard businessId={selectedBusinessId} />} />
       <Route path="/contacts" component={() => <ContactsPage businessId={selectedBusinessId} />} />
       <Route path="/reviews" component={() => <ReviewsPage businessId={selectedBusinessId} />} />
+      <Route path="/reviews/:businessId" component={({ params }) => <ReviewsPage businessId={params.businessId} />} />
       <Route path="/settings" component={() => <SettingsPage businessId={selectedBusinessId} />} />
       <Route path="/test-business-search" component={BusinessSearchTest} />
       <Route path="/testimonial/:campaignId" component={TestimonialFormVideoAsk} />

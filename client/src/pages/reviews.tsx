@@ -398,21 +398,22 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
 
       {/* Reviews List */}
       <div className="space-y-4">
-        {!showVideoReviews ? (
-          filteredAndSortedReviews.length === 0 ? (
-            <Card>
-            <CardContent className="p-8 text-center">
-              <MessageSquare className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-              <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-                No reviews found
-              </h3>
-              <p className="text-gray-600 dark:text-gray-400">
-                Try syncing reviews from Google or TripAdvisor to get started.
-              </p>
-            </CardContent>
-          </Card>
-        ) : (
-          filteredAndSortedReviews.map((review) => (
+        {!showVideoReviews && (
+          <>
+            {filteredAndSortedReviews.length === 0 ? (
+              <Card>
+                <CardContent className="p-8 text-center">
+                  <MessageSquare className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
+                    No reviews found
+                  </h3>
+                  <p className="text-gray-600 dark:text-gray-400">
+                    Try syncing reviews from Google or TripAdvisor to get started.
+                  </p>
+                </CardContent>
+              </Card>
+            ) : (
+              filteredAndSortedReviews.map((review) => (
             <Card key={review.id} className="hover:shadow-md transition-shadow">
               <CardContent className="p-6">
                 <div className="flex items-start justify-between">
@@ -520,12 +521,16 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
                 </div>
               </CardContent>
             </Card>
-          ))
-        ) : (
+              ))
+            )}
+          </>
+        )}
+        
+        {showVideoReviews && (
           <div className="space-y-4">
             {testimonials.length === 0 ? (
               <Card>
-                <CardContent className="p-8 text-center">
+                <CardContent className="p-8 text-center" data-testid="video-testimonials-empty-state">
                   <Video className="h-12 w-12 text-gray-400 mx-auto mb-4" />
                   <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
                     No video testimonials found
@@ -537,7 +542,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
               </Card>
             ) : (
               testimonials.map((testimonial: any) => (
-                <Card key={testimonial.id} className="hover:shadow-md transition-shadow">
+                <Card key={testimonial.id} className="hover:shadow-md transition-shadow" data-testid={`video-testimonial-${testimonial.id}`}>
                   <CardContent className="p-6">
                     <div className="flex items-start justify-between">
                       <div className="flex-1">
