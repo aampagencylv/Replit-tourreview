@@ -21,6 +21,7 @@ export interface IStorage {
   // Business methods
   getBusiness(id: string): Promise<Business | undefined>;
   getBusinessByEmail(email: string): Promise<Business | undefined>;
+  getAllBusinesses(): Promise<Business[]>;
   createBusiness(business: InsertBusiness): Promise<Business>;
   updateBusiness(id: string, updates: Partial<Business>): Promise<Business | undefined>;
   
@@ -109,6 +110,10 @@ export class DatabaseStorage implements IStorage {
   async getBusinessByEmail(email: string): Promise<Business | undefined> {
     const result = await this.db.select().from(businesses).where(eq(businesses.email, email)).limit(1);
     return result[0];
+  }
+
+  async getAllBusinesses(): Promise<Business[]> {
+    return await this.db.select().from(businesses);
   }
 
   async createBusiness(insertBusiness: InsertBusiness): Promise<Business> {
@@ -308,6 +313,10 @@ export class MemStorage implements IStorage {
     return Array.from(this.businesses.values()).find(
       (business) => business.email === email,
     );
+  }
+
+  async getAllBusinesses(): Promise<Business[]> {
+    return Array.from(this.businesses.values());
   }
 
   async createBusiness(insertBusiness: InsertBusiness): Promise<Business> {
