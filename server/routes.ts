@@ -703,12 +703,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       console.log(`Lightweight sync complete: ${sourceData.totalCount} total ${source} reviews available, ${sourceData.reviews.length} fetched for preview`);
 
-      // Update business with new review counts
-      const updateData = source === 'google' ? 
-        { googleReviewCount: sourceData.totalCount, lastSyncDate: new Date() } :
-        { tripadvisorReviewCount: sourceData.totalCount, lastSyncDate: new Date() };
-      
-      await storage.updateBusiness(req.params.businessId, updateData);
+      // TODO: Update business with new review counts when storage supports new fields
+      // const updateData = source === 'google' ? 
+      //   { googleReviewCount: sourceData.totalCount, lastSyncDate: new Date() } :
+      //   { tripadvisorReviewCount: sourceData.totalCount, lastSyncDate: new Date() };
+      // await storage.updateBusiness(req.params.businessId, updateData);
 
       res.json({
         success: true,
@@ -780,20 +779,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
 
-        // Update business counts for incremental tracking
-        const businessUpdate = source === 'google' ? 
-          { 
-            googleReviewCount: reviewData.totalReviews,
-            lastGoogleSyncCount: reviewData.totalReviews,
-            lastSyncDate: new Date()
-          } :
-          { 
-            tripadvisorReviewCount: reviewData.totalReviews,
-            lastTripAdvisorSyncCount: reviewData.totalReviews,
-            lastSyncDate: new Date()
-          };
-        
-        await storage.updateBusiness(req.params.businessId, businessUpdate);
+        // TODO: Update business counts for incremental tracking when storage supports new fields
+        // const businessUpdate = source === 'google' ? 
+        //   { 
+        //     googleReviewCount: reviewData.totalReviews,
+        //     lastGoogleSyncCount: reviewData.totalReviews,
+        //     lastSyncDate: new Date()
+        //   } :
+        //   { 
+        //     tripadvisorReviewCount: reviewData.totalReviews,
+        //     lastTripAdvisorSyncCount: reviewData.totalReviews,
+        //     lastSyncDate: new Date()
+        //   };
+        // await storage.updateBusiness(req.params.businessId, businessUpdate);
 
         // Update sync job
         await storage.updateReviewSyncJob(syncJob.id, {
