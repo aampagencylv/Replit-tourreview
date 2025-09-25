@@ -5,7 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
-import TestimonialForm from "@/pages/testimonial-form";
+import { TestimonialFormVideoAsk } from "@/pages/testimonial-form-videoask";
 import ContactsPage from "@/pages/contacts";
 import SettingsPage from "@/pages/settings";
 
@@ -18,7 +18,8 @@ function Router() {
       <Route path="/" component={() => <Dashboard businessId={DEMO_BUSINESS_ID} />} />
       <Route path="/contacts" component={() => <ContactsPage businessId={DEMO_BUSINESS_ID} />} />
       <Route path="/settings" component={() => <SettingsPage businessId={DEMO_BUSINESS_ID} />} />
-      <Route path="/testimonial/:campaignId" component={TestimonialForm} />
+      <Route path="/testimonial/:campaignId" component={TestimonialFormVideoAsk} />
+      <Route path="/testimonial/:campaignId/video" component={() => <div className="p-8 text-center"><h2>Video Recording Page</h2><p>Video testimonial recording would be implemented here</p></div>} />
       <Route component={NotFound} />
     </Switch>
   );

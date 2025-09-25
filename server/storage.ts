@@ -287,6 +287,9 @@ export class MemStorage implements IStorage {
       serviceTypes: insertBusiness.serviceTypes ?? [],
       webhookUrl: insertBusiness.webhookUrl ?? null,
       googleReviewUrl: insertBusiness.googleReviewUrl ?? null,
+      tripadvisorReviewUrl: insertBusiness.tripadvisorReviewUrl ?? null,
+      ratingThreshold: insertBusiness.ratingThreshold ?? 4,
+      ratingStyle: insertBusiness.ratingStyle ?? 'emoji',
       createdAt: new Date(),
     };
     this.businesses.set(id, business);
@@ -550,4 +553,44 @@ export class MemStorage implements IStorage {
   }
 }
 
-export const storage = new MemStorage();
+// Create storage with demo data
+class InitializedMemStorage extends MemStorage {
+  constructor() {
+    super();
+    
+    // Create demo data synchronously
+    const demoBusiness: Business = {
+      id: 'demo-business-123',
+      name: 'Vegas Jeep Tours',
+      email: 'demo@example.com',
+      serviceTypes: ['Tours', 'Adventures'],
+      webhookUrl: null,
+      googleReviewUrl: 'https://g.page/r/CTGoKI6yd4tvEBM/review',
+      tripadvisorReviewUrl: 'https://www.tripadvisor.com/UserReviewEdit-g45963-d14068149-Vegas_Jeep_Tours-Las_Vegas_Nevada.html',
+      ratingThreshold: 4,
+      ratingStyle: 'emoji',
+      createdAt: new Date(),
+    };
+
+    const demoCampaign: Campaign = {
+      id: 'demo-campaign-123',
+      businessId: 'demo-business-123',
+      name: 'VSR Demo Campaign',
+      description: 'Demo campaign for testing VSR-style flow',
+      serviceType: 'Tours',
+      requestVideoUrl: '/demo-video.mp4',
+      logoUrl: null,
+      isActive: true,
+      thankYouVideoUrl: null,
+      responseCount: 0,
+      createdAt: new Date(),
+    };
+
+    this.businesses.set('demo-business-123', demoBusiness);
+    this.campaigns.set('demo-campaign-123', demoCampaign);
+    
+    console.log('Demo data initialized:', { business: demoBusiness.name, campaign: demoCampaign.name });
+  }
+}
+
+export const storage = new InitializedMemStorage();

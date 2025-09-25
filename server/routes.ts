@@ -61,12 +61,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/businesses/:id', async (req, res) => {
     try {
+      console.log(`Looking for business: ${req.params.id}`);
       const business = await storage.getBusiness(req.params.id);
+      console.log(`Business result:`, business);
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
       }
       res.json(business);
     } catch (error: any) {
+      console.error('Business error:', error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -110,12 +113,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/campaigns/:id', async (req, res) => {
     try {
+      console.log(`Looking for campaign: ${req.params.id}`);
       const campaign = await storage.getCampaign(req.params.id);
+      console.log(`Campaign result:`, campaign);
       if (!campaign) {
         return res.status(404).json({ message: 'Campaign not found' });
       }
       res.json(campaign);
     } catch (error: any) {
+      console.error('Campaign error:', error);
       res.status(500).json({ message: error.message });
     }
   });
@@ -293,6 +299,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(testimonials);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post('/api/campaigns/:campaignId/testimonials', async (req, res) => {
+    try {
+      const testimonialData = insertTestimonialSchema.parse({
+        ...req.body,
+        campaignId: req.params.campaignId,
+      });
+      const testimonial = await storage.createTestimonial(testimonialData);
+      
+      // Update campaign response count
+      const campaign = await storage.getCampaign(req.params.campaignId);
+      if (campaign) {
+        await storage.updateCampaign(req.params.campaignId, {
+          responseCount: campaign.responseCount + 1
+        });
+      }
+      
+      res.json(testimonial);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
     }
   });
 

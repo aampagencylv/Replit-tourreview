@@ -33,7 +33,7 @@ export const campaigns = pgTable("campaigns", {
 export const testimonials = pgTable("testimonials", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   campaignId: varchar("campaign_id").references(() => campaigns.id).notNull(),
-  customerName: text("customer_name").notNull(),
+  customerName: text("customer_name"),
   customerEmail: text("customer_email"),
   type: text("type").notNull(), // "video" or "text"
   videoUrl: text("video_url"), // Optional for text testimonials
