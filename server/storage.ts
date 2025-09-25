@@ -280,8 +280,8 @@ export class DatabaseStorage implements IStorage {
 }
 
 export class MemStorage implements IStorage {
-  private businesses: Map<string, Business>;
-  private campaigns: Map<string, Campaign>;
+  protected businesses: Map<string, Business>;
+  protected campaigns: Map<string, Campaign>;
   private testimonials: Map<string, Testimonial>;
   private thankYouVideos: Map<string, ThankYouVideo>;
   private contacts: Map<string, Contact>;
@@ -414,6 +414,7 @@ export class MemStorage implements IStorage {
     const testimonial: Testimonial = {
       ...insertTestimonial,
       id,
+      customerName: insertTestimonial.customerName ?? null,
       customerEmail: insertTestimonial.customerEmail ?? null,
       videoUrl: insertTestimonial.videoUrl ?? null,
       testimonialText: insertTestimonial.testimonialText ?? null,
@@ -621,6 +622,7 @@ export class MemStorage implements IStorage {
     const review: ExternalReview = {
       ...insertReview,
       id,
+      tags: insertReview.tags || null,
       lastSyncedAt: new Date(),
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -658,6 +660,11 @@ export class MemStorage implements IStorage {
     const widget: ReviewWidget = {
       ...insertWidget,
       id,
+      isActive: insertWidget.isActive ?? true,
+      displayRating: insertWidget.displayRating ?? 5,
+      maxReviews: insertWidget.maxReviews ?? 10,
+      sources: insertWidget.sources || null,
+      embedCode: insertWidget.embedCode || null,
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -694,6 +701,13 @@ export class MemStorage implements IStorage {
     const job: ReviewSyncJob = {
       ...insertJob,
       id,
+      status: insertJob.status ?? 'pending',
+      errorMessage: insertJob.errorMessage ?? null,
+      reviewsFound: insertJob.reviewsFound ?? null,
+      reviewsImported: insertJob.reviewsImported ?? null,
+      startedAt: insertJob.startedAt ?? null,
+      completedAt: insertJob.completedAt ?? null,
+      nextSyncAt: insertJob.nextSyncAt ?? null,
       createdAt: new Date(),
     };
     this.reviewSyncJobs.set(id, job);
