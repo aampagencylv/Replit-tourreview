@@ -1029,12 +1029,10 @@ class InitializedMemStorage extends MemStorage {
       },
     ];
 
-    // Add sample reviews to storage
-    sampleReviews.forEach(review => {
-      this.externalReviews.set(review.id, review);
-    });
+    // Note: Demo reviews initialization removed to allow real DataForSEO imports to persist
+    // Only business and campaign demo data is initialized for development purposes
     
-    console.log('Demo data initialized:', { business: demoBusiness.name, campaign: demoCampaign.name, reviews: sampleReviews.length });
+    console.log('Demo data initialized:', { business: demoBusiness.name, campaign: demoCampaign.name, reviews: 'no demo reviews - real data will be imported via DataForSEO' });
   }
 }
 

@@ -12,6 +12,7 @@ import SettingsPage from "@/pages/settings";
 import ReviewsPage from "@/pages/reviews";
 import BusinessSearchTest from "@/pages/business-search-test";
 import { BusinessProvider, useBusinessContext } from "@/contexts/BusinessContext";
+import { MainNavigation } from "@/components/MainNavigation";
 
 // Demo business ID for development
 const DEMO_BUSINESS_ID = "demo-business-123";
@@ -33,12 +34,39 @@ function Router() {
   
   return (
     <Switch>
-      <Route path="/" component={() => <Dashboard businessId={selectedBusinessId} />} />
-      <Route path="/collect" component={() => <CollectPage businessId={selectedBusinessId} />} />
-      <Route path="/contacts" component={() => <ContactsPage businessId={selectedBusinessId} />} />
-      <Route path="/reviews" component={() => <ReviewsPage businessId={selectedBusinessId} />} />
-      <Route path="/reviews/:businessId" component={({ params }) => <ReviewsPage businessId={params.businessId} />} />
-      <Route path="/settings" component={() => <SettingsPage businessId={selectedBusinessId} />} />
+      {/* Main app pages with navigation */}
+      <Route path="/" component={() => (
+        <MainNavigation businessId={selectedBusinessId}>
+          <Dashboard businessId={selectedBusinessId} />
+        </MainNavigation>
+      )} />
+      <Route path="/collect" component={() => (
+        <MainNavigation businessId={selectedBusinessId}>
+          <CollectPage businessId={selectedBusinessId} />
+        </MainNavigation>
+      )} />
+      <Route path="/reviews" component={() => (
+        <MainNavigation businessId={selectedBusinessId}>
+          <ReviewsPage businessId={selectedBusinessId} />
+        </MainNavigation>
+      )} />
+      <Route path="/reviews/:businessId" component={({ params }) => (
+        <MainNavigation businessId={params.businessId}>
+          <ReviewsPage businessId={params.businessId} />
+        </MainNavigation>
+      )} />
+      <Route path="/settings" component={() => (
+        <MainNavigation businessId={selectedBusinessId}>
+          <SettingsPage businessId={selectedBusinessId} />
+        </MainNavigation>
+      )} />
+      <Route path="/contacts" component={() => (
+        <MainNavigation businessId={selectedBusinessId}>
+          <ContactsPage businessId={selectedBusinessId} />
+        </MainNavigation>
+      )} />
+      
+      {/* Special pages without navigation */}
       <Route path="/test-business-search" component={BusinessSearchTest} />
       <Route path="/testimonial/:campaignId" component={TestimonialFormVideoAsk} />
       <Route path="/testimonial/:campaignId/video" component={() => <div className="p-8 text-center"><h2>Video Recording Page</h2><p>Video testimonial recording would be implemented here</p></div>} />
