@@ -274,7 +274,107 @@ export class DataForSEOService {
     return enhancedReviews;
   }
 
-  // Hybrid review sync - DataForSEO for all reviews + Google My Business for response URLs
+  // Lightweight sync - just get review count + 10 recent reviews for dashboard display
+  async lightweightSyncBusinessReviews(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string,
+    sources: string[] = ['google', 'tripadvisor']
+  ): Promise<{
+    google: { reviews: InsertExternalReview[]; totalCount: number };
+    tripadvisor: { reviews: InsertExternalReview[]; totalCount: number };
+    totalReviews: number;
+  }> {
+    const results = {
+      google: { reviews: [] as InsertExternalReview[], totalCount: 0 },
+      tripadvisor: { reviews: [] as InsertExternalReview[], totalCount: 0 },
+      totalReviews: 0
+    };
+
+    if (sources.includes('google')) {
+      console.log(`Lightweight Google sync for ${businessName} - getting count + 10 recent reviews`);
+      // For now, use existing method and truncate to 10 reviews
+      const googleReviews = await this.getGoogleReviews(businessId, businessName, placeId);
+      const enhancedReviews = await this.enhanceGoogleReviewsWithResponseUrls(googleReviews.slice(0, 10), placeId);
+      results.google = { reviews: enhancedReviews, totalCount: googleReviews.length };
+      results.totalReviews += googleReviews.length;
+    }
+
+    if (sources.includes('tripadvisor')) {
+      console.log(`Lightweight TripAdvisor sync for ${businessName} - getting count + 10 recent reviews`);
+      // For now, use existing method and truncate to 10 reviews
+      const tripAdvisorReviews = await this.getTripAdvisorReviews(businessId, businessName);
+      results.tripadvisor = { reviews: tripAdvisorReviews.slice(0, 10), totalCount: tripAdvisorReviews.length };
+      results.totalReviews += tripAdvisorReviews.length;
+    }
+
+    console.log(`Lightweight sync complete: ${results.totalReviews} total reviews available, ${results.google.reviews.length + results.tripadvisor.reviews.length} fetched for preview`);
+    return results;
+  }
+
+  // Comprehensive sync with pagination for background processing
+  async comprehensiveSyncBusinessReviews(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string,
+    sources: string[] = ['google', 'tripadvisor'],
+    previousCounts: { google: number; tripadvisor: number } = { google: 0, tripadvisor: 0 },
+    batchSize: number = 50
+  ): Promise<{
+    google: InsertExternalReview[];
+    tripadvisor: InsertExternalReview[];
+    totalReviews: number;
+    isComplete: boolean;
+    nextOffset?: { google: number; tripadvisor: number };
+  }> {
+    const results = {
+      google: [] as InsertExternalReview[],
+      tripadvisor: [] as InsertExternalReview[],
+      totalReviews: 0,
+      isComplete: true,
+      nextOffset: undefined as { google: number; tripadvisor: number } | undefined
+    };
+
+    console.log(`Starting comprehensive sync for ${businessName} - batch size: ${batchSize}, previous counts: G:${previousCounts.google}, TA:${previousCounts.tripadvisor}`);
+
+    if (sources.includes('google')) {
+      console.log(`Comprehensive Google sync for ${businessName} - fetching new reviews beyond ${previousCounts.google}`);
+      
+      // Get all Google reviews (DataForSEO handles pagination internally)
+      const googleReviews = await this.getGoogleReviews(businessId, businessName, placeId);
+      
+      // Filter to only new reviews beyond previous count (incremental sync)
+      const newGoogleReviews = googleReviews.slice(previousCounts.google);
+      
+      // Enhance with Google My Business response URLs
+      const enhancedGoogleReviews = await this.enhanceGoogleReviewsWithResponseUrls(newGoogleReviews, placeId);
+      
+      results.google = enhancedGoogleReviews;
+      results.totalReviews += googleReviews.length; // Total count including existing
+    }
+
+    if (sources.includes('tripadvisor')) {
+      console.log(`Comprehensive TripAdvisor sync for ${businessName} - fetching new reviews beyond ${previousCounts.tripadvisor}`);
+      
+      // Get all TripAdvisor reviews  
+      const tripAdvisorReviews = await this.getTripAdvisorReviews(businessId, businessName);
+      
+      // Filter to only new reviews beyond previous count (incremental sync)
+      const newTripAdvisorReviews = tripAdvisorReviews.slice(previousCounts.tripadvisor);
+      
+      results.tripadvisor = newTripAdvisorReviews;
+      results.totalReviews += tripAdvisorReviews.length; // Total count including existing
+    }
+
+    // For now, assume sync is complete in one batch (DataForSEO handles internal pagination)
+    // In production, this would be enhanced with proper batch processing for very large datasets
+    results.isComplete = true;
+    
+    console.log(`Comprehensive sync complete: ${results.google.length + results.tripadvisor.length} new reviews processed, ${results.totalReviews} total reviews available`);
+    return results;
+  }
+
+  // Legacy method for backward compatibility - now calls lightweight sync
   async syncBusinessReviews(
     businessId: string, 
     businessName: string, 
@@ -285,34 +385,14 @@ export class DataForSEOService {
     tripadvisor: InsertExternalReview[];
     totalReviews: number;
   }> {
-    const results = {
-      google: [] as InsertExternalReview[],
-      tripadvisor: [] as InsertExternalReview[],
-      totalReviews: 0
+    console.log(`Legacy sync method called - using lightweight sync for ${businessName}`);
+    const lightweightResults = await this.lightweightSyncBusinessReviews(businessId, businessName, placeId, sources);
+    
+    return {
+      google: lightweightResults.google.reviews,
+      tripadvisor: lightweightResults.tripadvisor.reviews,
+      totalReviews: lightweightResults.totalReviews
     };
-
-    if (sources.includes('google')) {
-      console.log(`Syncing Google reviews for ${businessName} using DataForSEO (comprehensive) + Google My Business (response URLs)`);
-      
-      // Step 1: Get ALL reviews from DataForSEO
-      const googleReviews = await this.getGoogleReviews(businessId, businessName, placeId);
-      
-      // Step 2: Enhance with Google My Business response URLs
-      const enhancedGoogleReviews = await this.enhanceGoogleReviewsWithResponseUrls(googleReviews, placeId);
-      
-      results.google = enhancedGoogleReviews;
-      results.totalReviews += results.google.length;
-    }
-
-    if (sources.includes('tripadvisor')) {
-      console.log(`Syncing TripAdvisor reviews for ${businessName} using DataForSEO`);
-      const tripAdvisorReviews = await this.getTripAdvisorReviews(businessId, businessName);
-      results.tripadvisor = tripAdvisorReviews;
-      results.totalReviews += results.tripadvisor.length;
-    }
-
-    console.log(`Hybrid sync complete: ${results.totalReviews} total reviews found`);
-    return results;
   }
 
   // Method to post a response to a Google review

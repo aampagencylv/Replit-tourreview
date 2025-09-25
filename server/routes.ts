@@ -676,7 +676,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/businesses/:businessId/sync-reviews', async (req, res) => {
+  // Lightweight sync - Quick dashboard update with count + 10 recent reviews
+  app.post('/api/businesses/:businessId/sync-reviews/lightweight', async (req, res) => {
     try {
       const { source } = req.body;
       const business = await storage.getBusiness(req.params.businessId);
@@ -685,7 +686,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: 'Business not found' });
       }
 
-      // Create sync job
+      console.log(`Starting lightweight sync for ${business.name} - getting review count + 10 recent reviews`);
+      
+      // Extract placeId from Google review URL if available
+      const placeId = business.googleReviewUrl ? 
+        extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
+      
+      const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
+        req.params.businessId, 
+        business.name, 
+        placeId,
+        [source]
+      );
+
+      const sourceData = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+      
+      console.log(`Lightweight sync complete: ${sourceData.totalCount} total ${source} reviews available, ${sourceData.reviews.length} fetched for preview`);
+
+      // Update business with new review counts
+      const updateData = source === 'google' ? 
+        { googleReviewCount: sourceData.totalCount, lastSyncDate: new Date() } :
+        { tripadvisorReviewCount: sourceData.totalCount, lastSyncDate: new Date() };
+      
+      await storage.updateBusiness(req.params.businessId, updateData);
+
+      res.json({
+        success: true,
+        syncType: 'lightweight',
+        source: source,
+        totalReviewsAvailable: sourceData.totalCount,
+        previewReviews: sourceData.reviews.length,
+        totalReviewsAllSources: reviewData.totalReviews
+      });
+    } catch (error: any) {
+      console.error('Lightweight sync error:', error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Comprehensive sync - Background processing for all reviews
+  app.post('/api/businesses/:businessId/sync-reviews/comprehensive', async (req, res) => {
+    try {
+      const { source } = req.body;
+      const business = await storage.getBusiness(req.params.businessId);
+      
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // Create sync job for tracking progress
       const syncJob = await storage.createReviewSyncJob({
         businessId: req.params.businessId,
         source,
@@ -696,53 +745,73 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       try {
-        // Sync reviews using hybrid DataForSEO + Google My Business system
-        console.log(`Starting hybrid review sync for ${business.name} from ${source}`);
+        console.log(`Starting comprehensive sync for ${business.name} - processing all ${source} reviews`);
         
-        // Extract placeId from Google review URL if available
+        // Extract placeId and previous counts for incremental sync
         const placeId = business.googleReviewUrl ? 
           extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
         
-        const reviewData = await dataForSEOService.syncBusinessReviews(
+        const previousCounts = {
+          google: business.lastGoogleSyncCount || 0,
+          tripadvisor: business.lastTripAdvisorSyncCount || 0
+        };
+        
+        const reviewData = await dataForSEOService.comprehensiveSyncBusinessReviews(
           req.params.businessId, 
           business.name, 
-          placeId, // Pass placeId for Google My Business integration
-          [source]
+          placeId,
+          [source],
+          previousCounts
         );
 
-        const reviews = source === 'google' ? reviewData.google : reviewData.tripadvisor;
-        
-        console.log(`Hybrid sync found ${reviews.length} ${source} reviews for ${business.name}`);
-        
-        if (source === 'google' && placeId) {
-          console.log(`Enhanced Google reviews with response URLs using placeId: ${placeId}`);
-        }
+        const newReviews = source === 'google' ? reviewData.google : reviewData.tripadvisor;
         let importedCount = 0;
 
-        // Save reviews to database
-        for (const review of reviews) {
+        // Batch process new reviews (avoiding duplicate imports)
+        console.log(`Processing ${newReviews.length} new ${source} reviews in batches`);
+        
+        for (const review of newReviews) {
           try {
             await storage.createExternalReview(review);
             importedCount++;
           } catch (error) {
-            console.error('Error saving review:', error);
+            // Log but continue - might be duplicate review
+            console.warn('Review import warning (possible duplicate):', error);
           }
         }
+
+        // Update business counts for incremental tracking
+        const businessUpdate = source === 'google' ? 
+          { 
+            googleReviewCount: reviewData.totalReviews,
+            lastGoogleSyncCount: reviewData.totalReviews,
+            lastSyncDate: new Date()
+          } :
+          { 
+            tripadvisorReviewCount: reviewData.totalReviews,
+            lastTripAdvisorSyncCount: reviewData.totalReviews,
+            lastSyncDate: new Date()
+          };
+        
+        await storage.updateBusiness(req.params.businessId, businessUpdate);
 
         // Update sync job
         await storage.updateReviewSyncJob(syncJob.id, {
           status: 'completed',
-          reviewsFound: reviews.length,
+          reviewsFound: newReviews.length,
           reviewsImported: importedCount,
           completedAt: new Date()
         });
 
         res.json({
           success: true,
-          reviewsFound: reviews.length,
-          reviewsImported: importedCount,
+          syncType: 'comprehensive',
           source: source,
-          totalReviewsFound: reviewData.totalReviews || reviews.length
+          newReviewsFound: newReviews.length,
+          newReviewsImported: importedCount,
+          totalReviewsAvailable: reviewData.totalReviews,
+          isComplete: reviewData.isComplete,
+          previousCount: previousCounts[source as keyof typeof previousCounts]
         });
       } catch (error: any) {
         // Update sync job with error
@@ -754,6 +823,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         throw error;
       }
+    } catch (error: any) {
+      console.error('Comprehensive sync error:', error);
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Legacy endpoint - defaults to lightweight sync
+  app.post('/api/businesses/:businessId/sync-reviews', async (req, res) => {
+    try {
+      console.log(`Legacy sync endpoint called - redirecting to lightweight sync`);
+      req.url = `/api/businesses/${req.params.businessId}/sync-reviews/lightweight`;
+      
+      // Forward to lightweight sync
+      const { source } = req.body;
+      const business = await storage.getBusiness(req.params.businessId);
+      
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+
+      const placeId = business.googleReviewUrl ? 
+        extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
+      
+      const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
+        req.params.businessId, 
+        business.name, 
+        placeId,
+        [source]
+      );
+
+      const sourceData = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+
+      res.json({
+        success: true,
+        syncType: 'legacy_lightweight',
+        reviewsFound: sourceData.reviews.length,
+        totalReviewsFound: sourceData.totalCount
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }

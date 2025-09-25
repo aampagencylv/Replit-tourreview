@@ -13,6 +13,13 @@ export const businesses = pgTable("businesses", {
   tripadvisorReviewUrl: text("tripadvisor_review_url"), // TripAdvisor review link
   ratingThreshold: integer("rating_threshold").default(4).notNull(), // Minimum rating for public review prompt
   ratingStyle: text("rating_style").default("emoji").notNull(), // "emoji" or "stars" for initial rating choice
+  // Review count tracking for two-stage polling strategy
+  placeId: text("place_id"), // Google Places ID for enhanced integration
+  googleReviewCount: integer("google_review_count").default(0).notNull(), // Total Google reviews
+  tripadvisorReviewCount: integer("tripadvisor_review_count").default(0).notNull(), // Total TripAdvisor reviews
+  lastSyncDate: timestamp("last_sync_date"), // Last time reviews were synced
+  lastGoogleSyncCount: integer("last_google_sync_count").default(0).notNull(), // Previous sync count for incremental updates
+  lastTripAdvisorSyncCount: integer("last_tripadvisor_sync_count").default(0).notNull(), // Previous sync count for incremental updates
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
