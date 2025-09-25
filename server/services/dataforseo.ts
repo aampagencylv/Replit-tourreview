@@ -531,7 +531,27 @@ export class DataForSEOService {
     }
   }
 
-  // INITIAL ACCOUNT SETUP: Comprehensive sync to get ALL existing reviews
+  // WEBHOOK-BASED CHUNKING: DataForSEO recommended approach for large review imports
+  private calculateReviewChunks(totalReviews: number, maxChunkSize: number = 2000): Array<{ chunkIndex: number, depth: number }> {
+    const chunks: Array<{ chunkIndex: number, depth: number }> = [];
+    
+    if (totalReviews <= 0) return chunks;
+    
+    // DataForSEO recommendation: Use 2000-review chunks for large businesses
+    let remaining = totalReviews;
+    let chunkIndex = 0;
+    
+    while (remaining > 0) {
+      const depth = Math.min(maxChunkSize, remaining, 4490); // DataForSEO max depth = 4490
+      chunks.push({ chunkIndex, depth });
+      remaining -= depth;
+      chunkIndex++;
+    }
+    
+    return chunks;
+  }
+
+  // INITIAL ACCOUNT SETUP: Comprehensive sync using DataForSEO webhook approach
   async getGoogleReviewsComprehensive(
     businessId: string, 
     businessName: string, 
@@ -540,52 +560,72 @@ export class DataForSEOService {
     totalDesired: number = 500
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🎆 INITIAL SETUP: Getting ALL existing reviews for new account`);
+      console.log(`🎆 WEBHOOK-BASED SETUP: Getting ALL existing reviews using DataForSEO postback approach`);
       
-      // ARCHITECT SOLUTION: Get total review count first, then single optimized call
+      // Step 1: Get total review count via metadata discovery
       const discoveredCount = await this.getBusinessReviewCount(businessName, placeId, location);
       
-      let optimalDepth: number;
+      let reviewsToImport: number;
       if (discoveredCount && discoveredCount > 0) {
-        // Use discovered count + 10% buffer, rounded to billing units (multiples of 10)
-        const bufferedCount = Math.ceil(discoveredCount * 1.1);
-        optimalDepth = Math.ceil(bufferedCount / 10) * 10; // Round to billing units
-        optimalDepth = Math.min(optimalDepth, 1000); // Cap at 1000 to control costs
-        
-        console.log(`📊 METADATA-DRIVEN: Discovered ${discoveredCount} reviews, using depth=${optimalDepth} (${Math.ceil(optimalDepth / 10)} billing units)`);
-        
+        reviewsToImport = discoveredCount;
+        console.log(`📊 METADATA DISCOVERY: Found ${discoveredCount} reviews`);
       } else {
-        // Fallback: Use progressive doubling approach
-        console.log(`🔄 FALLBACK: Metadata discovery failed, using progressive strategy`);
-        optimalDepth = 100; // Start conservatively
+        reviewsToImport = Math.min(totalDesired, 2000); // Conservative fallback
+        console.log(`🔄 FALLBACK: Using conservative estimate of ${reviewsToImport} reviews`);
       }
       
-      const allReviews = await this.getGoogleReviewsBatch(
-        businessId, 
-        businessName, 
-        placeId, 
-        location, 
-        optimalDepth
-      );
+      // Step 2: Calculate chunks based on DataForSEO recommendations
+      const chunks = this.calculateReviewChunks(reviewsToImport);
+      console.log(`📦 CHUNKING STRATEGY: ${chunks.length} chunks planned`);
       
-      // If we got fewer reviews than expected, we're done
-      // If we got exactly what we asked for and it's less than 1000, try one more larger batch
-      if (allReviews.length === optimalDepth && optimalDepth < 1000 && !discoveredCount) {
-        console.log(`🔄 Progressive: Got full batch (${allReviews.length}), trying larger depth`);
-        const largerDepth = Math.min(optimalDepth * 3, 1000);
-        const largerBatch = await this.getGoogleReviewsBatch(businessId, businessName, placeId, location, largerDepth);
+      // Step 3: Create webhook tasks for each chunk
+      const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
+      const postbackUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
+      const tasks: any[] = [];
+      
+      for (const chunk of chunks) {
+        const tag = `business:${businessId}:chunk:${chunk.chunkIndex}`;
         
-        if (largerBatch.length > allReviews.length) {
-          console.log(`✅ Progressive: Found ${largerBatch.length} total reviews with larger depth`);
-          return largerBatch;
-        }
+        const taskData = {
+          location_name: location,
+          language_name: 'English',
+          ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+          depth: chunk.depth,
+          sort_by: 'newest',
+          tag: tag,
+          postback_url: postbackUrl
+        };
+        
+        tasks.push(taskData);
+        console.log(`🎯 Chunk ${chunk.chunkIndex}: ${chunk.depth} reviews (tag: ${tag})`);
       }
       
-      console.log(`🎉 ACCOUNT SETUP COMPLETE: ${allReviews.length} total reviews imported for ${businessName}`);
-      return allReviews;
+      // Step 4: Submit all tasks to DataForSEO with webhook delivery
+      console.log(`🚀 WEBHOOK SUBMISSION: Submitting ${tasks.length} tasks with postback delivery`);
+      
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', tasks);
+      
+      if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
+        throw new Error('Failed to create DataForSEO tasks');
+      }
+      
+      const submittedTasks = taskResponse.tasks;
+      console.log(`✅ TASKS SUBMITTED: ${submittedTasks.length} tasks created`);
+      
+      // Log task IDs for tracking
+      submittedTasks.forEach((task: any, index: number) => {
+        console.log(`📋 Task ${index + 1}: ${task.id} (status: ${task.status_code})`);
+      });
+      
+      console.log(`🎉 WEBHOOK SETUP COMPLETE: ${submittedTasks.length} tasks submitted for ${businessName}`);
+      console.log(`📨 Results will be delivered to webhook: ${postbackUrl}`);
+      console.log(`⏱️ Expected delivery time: 5-15 minutes for ${reviewsToImport} total reviews`);
+      
+      // Return empty array immediately - reviews will arrive via webhook
+      return [];
       
     } catch (error) {
-      console.error(`💥 Error in comprehensive account setup:`, error);
+      console.error(`💥 Error in webhook-based comprehensive setup:`, error);
       return [];
     }
   }

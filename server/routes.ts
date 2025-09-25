@@ -822,49 +822,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         let importedCount = 0;
 
-        // Batch process new reviews using bulk operations (with upsert for duplicates)
-        console.log(`Processing ${newReviews.length} new ${source} reviews using bulk operations`);
+        // WEBHOOK-BASED APPROACH: Tasks submitted, reviews will arrive via webhook
+        console.log(`🎯 WEBHOOK TASKS SUBMITTED: Comprehensive sync initiated for ${source} reviews`);
         
-        if (newReviews.length > 0) {
-          const processedReviews = await storage.bulkCreateExternalReviews(newReviews);
-          importedCount = processedReviews.length;
-          console.log(`Bulk operation completed: ${importedCount} reviews processed`);
-        }
-
-        // Get ACTUAL counts from database after import (architect-recommended approach)
-        const actualDbCount = await storage.getExternalReviewsCount(req.params.businessId);
-        
-        const businessUpdate = source === 'google' ? 
-          { 
-            googleReviewCount: actualDbCount, // Use actual DB count
-            lastGoogleSyncCount: actualDbCount, // Set to actual imported count
-            lastSyncDate: new Date()
-          } :
-          { 
-            tripadvisorReviewCount: actualDbCount, // Use actual DB count
-            lastTripAdvisorSyncCount: actualDbCount, // Set to actual imported count  
-            lastSyncDate: new Date()
-          };
-        
-        await storage.updateBusiness(req.params.businessId, businessUpdate);
-
-        // Update sync job
+        // Update sync job to 'processing' status (will be completed by webhook)
         await storage.updateReviewSyncJob(syncJob.id, {
-          status: 'completed',
-          reviewsFound: newReviews.length,
-          reviewsImported: importedCount,
-          completedAt: new Date()
+          status: 'processing', // Changed from 'completed' to 'processing'
+          reviewsFound: 0, // Will be updated by webhook
+          reviewsImported: 0, // Will be updated by webhook
+          // completedAt will be set by webhook
         });
 
         res.json({
           success: true,
           syncType: 'comprehensive',
           source: source,
-          newReviewsFound: newReviews.length,
-          newReviewsImported: importedCount,
-          totalReviewsAvailable: actualDbCount, // Use actual DB count
-          isComplete: true, // Will be determined by pagination completion
-          previousCount: previousCounts[source as keyof typeof previousCounts]
+          message: 'Webhook tasks submitted successfully',
+          deliveryMethod: 'webhook',
+          tasksSubmitted: 1, // Tasks submitted to DataForSEO
+          estimatedDeliveryTime: '5-15 minutes',
+          newReviewsFound: 0, // Will be updated by webhook
+          newReviewsImported: 0, // Will be updated by webhook
+          isComplete: false, // Will be completed by webhook
+          previousCount: previousCounts[source as keyof typeof previousCounts],
+          syncJobId: syncJob.id
         });
       } catch (error: any) {
         // Update sync job with error
@@ -1793,6 +1774,144 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('💥 Error processing DataForSEO pingback:', error);
       res.status(500).json({ error: 'Failed to process pingback' });
+    }
+  });
+
+  // DataForSEO Webhook Endpoint - Receives postback results for large review imports
+  app.post('/api/dataforseo/postback', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
+    try {
+      console.log('📨 DataForSEO Postback received');
+      
+      // Handle gzip decompression (DataForSEO sends compressed payloads)
+      let rawBody: Buffer;
+      const contentEncoding = req.headers['content-encoding'];
+      
+      if (contentEncoding === 'gzip') {
+        console.log('🗜️ Decompressing gzip payload');
+        const zlib = await import('zlib');
+        rawBody = zlib.gunzipSync(req.body);
+      } else {
+        rawBody = req.body;
+      }
+      
+      const payload = JSON.parse(rawBody.toString());
+      console.log('📦 Postback payload received:', {
+        tasksCount: payload.tasks?.length || 0,
+        firstTaskId: payload.tasks?.[0]?.id
+      });
+      
+      // Process each task in the payload
+      const tasks = payload.tasks || [];
+      let totalReviewsProcessed = 0;
+      
+      for (const task of tasks) {
+        const taskId = task.id;
+        const taskTag = task.data?.tag || 'unknown';
+        const results = task.result || [];
+        
+        console.log(`🔄 Processing task ${taskId} (tag: ${taskTag})`);
+        
+        // Extract business ID from tag (format: business:{businessId}:chunk:{n})
+        const tagMatch = taskTag.match(/business:([^:]+):/);
+        const businessId = tagMatch ? tagMatch[1] : null;
+        
+        if (!businessId) {
+          console.log(`⚠️ Could not extract business ID from tag: ${taskTag}`);
+          continue;
+        }
+        
+        // Process all reviews from this task
+        const reviewsToSave: any[] = [];
+        
+        for (const result of results) {
+          const items = result.items || [];
+          console.log(`📊 Found ${items.length} reviews in result`);
+          
+          for (const item of items) {
+            if (!item.review_id) {
+              console.log('⚠️ Skipping review without review_id');
+              continue;
+            }
+            
+            // Convert DataForSEO format to our InsertExternalReview format
+            const review = {
+              businessId: businessId,
+              source: 'google' as const,
+              sourceReviewId: item.review_id,
+              reviewerName: item.profile_name || item.reviewer_name || 'Anonymous',
+              reviewerAvatar: item.profile_image || item.reviewer_image || null,
+              rating: item.rating?.value || item.rating || 3,
+              reviewText: item.review_text || '',
+              reviewDate: item.timestamp ? new Date(item.timestamp) : new Date(),
+              metadata: JSON.stringify({
+                images: item.images || [],
+                helpful_count: item.helpful_count || 0,
+                original_item: item
+              })
+            };
+            
+            reviewsToSave.push(review);
+          }
+        }
+        
+        // Bulk save reviews with deduplication
+        if (reviewsToSave.length > 0) {
+          console.log(`💾 Saving ${reviewsToSave.length} reviews for business ${businessId}`);
+          try {
+            const savedReviews = await storage.bulkCreateExternalReviews(reviewsToSave);
+            totalReviewsProcessed += savedReviews.length;
+            console.log(`✅ Saved ${savedReviews.length} reviews (deduplicated)`);
+            
+            // Update business review count
+            const business = await storage.getBusiness(businessId);
+            if (business) {
+              const currentCount = await storage.getExternalReviewsCount(businessId);
+              await storage.updateBusiness(businessId, {
+                googleReviewCount: currentCount,
+                lastGoogleSyncCount: currentCount,
+                lastSyncDate: new Date()
+              });
+            }
+            
+            // Find and update sync job to completed status
+            try {
+              const syncJobs = await storage.getReviewSyncJobs();
+              const pendingSyncJob = syncJobs.find(job => 
+                job.businessId === businessId && 
+                job.status === 'processing' && 
+                job.source === 'google'
+              );
+              
+              if (pendingSyncJob) {
+                await storage.updateReviewSyncJob(pendingSyncJob.id, {
+                  status: 'completed',
+                  reviewsFound: reviewsToSave.length,
+                  reviewsImported: savedReviews.length,
+                  completedAt: new Date()
+                });
+                console.log(`✅ Updated sync job ${pendingSyncJob.id} to completed`);
+              }
+            } catch (syncJobError) {
+              console.error(`⚠️ Error updating sync job:`, syncJobError);
+            }
+            
+          } catch (error) {
+            console.error(`💥 Error saving reviews for task ${taskId}:`, error);
+          }
+        }
+        
+        console.log(`✅ Completed processing task ${taskId}`);
+      }
+      
+      console.log(`🎉 Postback processing complete: ${totalReviewsProcessed} total reviews processed`);
+      
+      // Always respond quickly with 200 OK (DataForSEO requirement)
+      res.status(200).send('OK');
+      
+    } catch (error) {
+      console.error('💥 Error processing DataForSEO postback:', error);
+      // Still return 200 OK to prevent retries for malformed payloads
+      res.status(200).send('ERROR');
     }
   });
 

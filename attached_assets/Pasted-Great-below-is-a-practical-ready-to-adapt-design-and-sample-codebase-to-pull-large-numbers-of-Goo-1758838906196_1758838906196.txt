@@ -1,0 +1,303 @@
+Great — below is a practical, ready-to-adapt design and sample codebase to pull large numbers of Google reviews using DataForSEO. It includes:
+
+- Architecture + design choices
+- DB schema for dedup and resumability
+- Scheduler/worker pattern to batch tasks and respect limits
+- Postback receiver to ingest results (gzip-aware) and dedupe by review_id
+- Sample Python code (SQLite + requests + Flask) you can run and adapt
+
+I built this around the DataForSEO Google Reviews endpoints:
+- POST: https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+- GET: https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+- Extended: https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+
+Key design constraints from docs
+- depth: default 10, max 4490. Billed per 10 reviews returned (depth:11 billed as 20). (See task_post docs)
+- Use place_id / cid / keyword to precisely target businesses (prefer place_id/cid).
+- Use postback_url to receive results (gzip-compressed) and avoid polling.
+- Retrieve results for up to 30 days by task id (task_get).
+Sources: linked docs above.
+
+High-level architecture
+- Controller (scheduler): calculates batch plan per business, creates tasks via task_post with deterministic tags, records task metadata in DB.
+- Worker(s): submit task_post requests (batched posts up to 100 tasks if helpful) with concurrency controls and rate limiting.
+- Postback HTTP endpoint: receives results and stores reviews; quick 200 OK responses; decompress gzip if needed.
+- Storage: centralized DB (SQLite in samples, but Postgres recommended in production) keyed by review_id for deduplication and audit trails.
+- Incremental updates: schedule small tasks with sort_by=newest and depth tuned to expected daily delta.
+
+Batching approach for large Google review sets
+- Initial full harvest:
+  - If reviews_count <= 4490: one task depth=reviews_count (or slightly above).
+  - If > 4490: split into chunks (e.g., 4000 per task or up to 4490). Use overlapping chunks only if needed; dedupe by review_id.
+  - Alternative: do one large-ish (e.g., 2000–4000) task per business and then incrementally capture remaining reviews via repeated runs + dedupe.
+- Ongoing incremental harvest:
+  - Use sort_by=newest and small depth (10–100) on a schedule (cron) to fetch only new reviews.
+- Use tags like business:{place_id}:chunk:{n} and include batch metadata in DB for idempotency.
+
+Database schema (SQLite example)
+- tasks: id (UUID), place_id, tag, depth, status, created_at, submitted_at, raw_response
+- reviews: review_id (PK), place_id, rating, text, timestamp, reviewer_name, images_json, raw_json, fetched_at, task_id
+- indexes on review_id and (place_id, timestamp)
+
+Sample codebase (minimal, runnable)
+Files: config.py, db.py, scheduler.py, postback_server.py, worker.py
+
+config.py
+```python
+# python
+# config.py
+import os
+
+DFP_API_BASE = "https://api.dataforseo.com/v3/business_data/google/reviews"
+LOGIN = os.environ.get("DFP_LOGIN", "your_login")
+PASSWORD = os.environ.get("DFP_PASSWORD", "your_password")
+CRED = (LOGIN + ":" + PASSWORD).encode("utf-8")
+BASIC_AUTH_HEADER = {
+    "Authorization": "Basic " + __import__("base64").b64encode(CRED).decode("utf-8"),
+    "Content-Type": "application/json",
+}
+POSTBACK_BASE = os.environ.get("POSTBACK_BASE", "https://your-public-server.com")
+POSTBACK_PATH = "/postback"
+POSTBACK_URL = POSTBACK_BASE + POSTBACK_PATH + "?id=$id&tag=$tag"
+
+# Batching parameters
+MAX_DEPTH = 4490
+PREFERREDUNK = 2000  # choose comfortable chunk size (<= MAX_DEPTH)
+POST_RATE_LIMIT_PER_MIN = 120  # conservative; docs say Google can be high — adjust
+```
+
+db.py (SQLite helper)
+```python
+# python
+# db.py
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+
+DB_PATH = "reviews.db"
+
+def init_db():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            place_id TEXT,
+            tag TEXT,
+            depth INTEGER,
+            status TEXT,
+            created_at TEXT,
+            submitted_at TEXT,
+            raw_response TEXT
+        )""")
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS reviews (
+            review_id TEXT PRIMARY KEY,
+            place_id TEXT,
+            rating REAL,
+            text TEXT,
+            timestamp TEXT,
+            reviewer_name TEXT,
+            images_json TEXT            raw_json TEXT,
+            fetched_at TEXT,
+            task_id TEXT
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_reviews_place_time ON reviews(place_id, timestamp)")
+        conn.commit()
+
+def upsert_task(task_id, place_id, tag, depth, status, raw_response=None):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        c.execute("""
+        INSERT OR REPLACE INTO tasks (id, place_id, tag, depth, status, created_at, submitted_at, raw_response)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """, (task_id, place_id, tag, depth, status, now if status=="created" else None, now if status=="submitted" else None, raw_response))
+        conn.commit()
+
+def save_review(item, place_id, task_id):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        try:
+            c.execute("""
+            INSERT INTO reviews (review_id, place_id, rating, text, timestamp, reviewer_name, images_json, raw_json, fetched_at, task_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                item.get("review_id"),
+                place_id,
+                item.get("rating", {}).get("value"),
+                item.get("review_text"),
+                item.get("timestamp"),
+                item.get("profile_name"),
+                __import__("json").dumps(item.get("images") or []),
+                __import__("json").dumps(item),
+                now,
+                task_id
+            ))
+            conn.commit()
+            return True
+        except sqlite3.IntegrityError:
+            # duplicate review_id => already present
+            return False
+```
+
+scheduler.py (create chunked tasks)
+```python
+# python
+# scheduler.py
+import json, math, requests, time, uuid
+from config import DFP_API_BASE, BASIC_AUTH_HEADER, PREFERRED_CHUNK, MAX_DEPTH, POSTBACK_URL
+from db import upsert_task
+
+def chunk_depth(total_reviews, chunk_size=PREFERRED_CHUNK):
+    if total_reviews <= 0:
+        return []
+    chunks = []
+    remaining = total_reviews
+    idx = 0
+    while remaining > 0:
+        depth = min(chunk_size, remaining, MAX_DEPTH)
+        chunks.append((idx, depth))
+        remaining -= depth
+        idx += 1
+    return chunks
+
+def create_tasks_for_place(place_id, estimated_total_reviews, sort_by="relevant", postback=True):
+    chunks = chunk_depth(estimated_total_reviews)
+    tasks_payload = []
+    for idx, depth in chunks:
+        tag = f"business:{place_id}:chunk:{idx}"
+        task = {
+            "place_id": place_id,
+            "depth": depth,
+            "sort_by": sort_by,
+            "tag": tag
+        }
+        if postback:
+            task["postback_url"] = POSTBACK_URL
+        tasks_payload.append(task)
+ # send tasks (we'll send each as its own POST for simplicity; you can batch up to 100 tasks per POST)
+    responses = []
+    for task in tasks_payload:
+        resp = requests.post(DFP_API_BASE + "/task_post", headers=BASIC_AUTH_HEADER, data=json.dumps([task]))
+        resp.raise_for_status()
+        j = resp.json()
+        # record created tasks into DB by id returned
+        task_data = j.get("tasks", [])[0]
+        task_id = task_data["id"]
+        upsert_task(task_id, place_id, task["tag"], task["depth"], "submitted", raw_response=json.dumps(task_data))
+        responses.append(task_data)
+        time.sleep(60 / 60)  # crude throttle; improve in production with a rate limiter
+    return responses
+```
+
+postback_server.py (Flask receiver; handles gzip)
+```python
+# python
+# postback_server.py
+from flask import Flask, request, Response
+import gzip, io, json
+from db import save_review, upsert_task
+
+app = Flask(__name__)
+
+@app.route("/postback", methods=["POST"])
+def postback():
+    # DataForSEO may send gzip-compressed payloads; handle that
+    raw = request.get_data()
+    if request.headers.get("Content-Encoding", "") == "gzip":
+        buf = io.BytesIO(raw)
+        with gzip.GzipFile(fileobj=buf, mode="rb") as f:
+            data = f.read()
+    else:
+        data = raw
+    payload = json.loads(data)
+    # payload structure: top-level tasks array
+    tasks = payload.get("tasks", [])
+    for t in tasks:
+        task_id = t.get("id")
+        # update task status in DB
+        upsert_task(task_id, t.get("data", {}).get("place_id"), t.get("data", {}).get("tag"), t.get("data", {}).get("depth"), "completed", raw_response=json.dumps(t))
+        results = t.get("result") or []
+        for r in results:
+            place_id = r.get("place_id") or r.get("data", {}).get("place_id")
+            items = r.get("items", [])
+            for item in items:
+                # save_review returns False if duplicate
+                saved = save_review(item, place_id, task_id)
+    # Always respond quickly
+    return Response("OK", status=200)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=8080)
+```
+
+worker.py (incremental scheduler example)
+```python
+# python
+# worker.py
+import time, requests, json
+from config import BASIC_AUTH_HEADER, DFP_API_BASE, POST_RATE_LIMIT_PER_MIN
+from db import init_db
+from scheduler import create_tasks_for_place
+
+def rate_limited_sleep(last_call_ts, calls_made=1, limit_per_min=POST_RATE_LIMIT_PER_MIN):
+    # simple pacing: ensure we don't exceed calls/min
+    interval = 60.0 / max(limit_per_min, 1)
+    elapsed = time.time() - last_call_ts
+    if elapsed < interval:
+        time.sleep(interval - elapsed)
+
+def main():
+    init_db()
+    # Example: submit full-harvest tasks for a list (replace with your business list)
+    businesses = [
+        {"place_id": "ChI...examplePlaceId", "estimated_reviews": 3500},
+        # add more...
+    ]
+    last_call = time.time()
+    for b in businesses:
+        rate_limited_sleep(last_call)
+        print("Creating tasks for", b["place_id"])
+        resp = create_tasks_for_place(b["place_id"], b["estimated_reviews"], sort_by="relevant", postback=True)
+        print("Submitted:", [r["id"] for r in resp])
+        last_call = time.time()
+
+if __name__ == "__main__":
+    main()
+```
+
+Notes & recommendations
+- Use postback_url to receive results rather than polling. Postbacks are gzip-compressed, so decompress in receiver (sample handles Content-Encoding header).
+- Deduplicate by review_id (Google provides review_id in results) — the DB sample uses review_id as primary key.
+- Use deterministic tags so retries/duplicates can be identified and idempotent processing is easier.
+- For very large operations, replace SQLite with Postgres or another scalable DB and a queue (e.g., Redis / SQS) for workers.
+- Improve rate limiting with a token-bucket library or scheduler. The sample uses a crude throttle—adjust for your account limits (docs mention high caps for Google; still be conservative).
+- Consider using the extended_reviews endpoint if you need richer metadata (timestamps, review_highlights) in a single response: https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- Cost control: recall billing is per 10 reviews returned. When picking chunk sizes, prefer multiples of 10 to avoid small rounding inefficiencies.
+- For initial re-harvest of extremely large review counts (>4490), plan multiple chunks and dedupe. If you need more efficient/cheaper custom solution, contact sales/CSM (see below).
+
+Next steps I can help with
+- Turn the snippets into a full runnable repo (pip requirements, Dockerfile, production notes).
+- Replace SQLite with a sample Postgres schema and provide SQL migrations.
+- Add robust retry/backoff, batching up to 100 tasks per POST, multi-threaded/async submission, and monitoring endpoints.
+- Estimate cost for a target set of businesses (rough estimate) — note: for precise pricing or custom solutions contact anna.chernishenko@dataforseo.com.
+
+References
+- Google Reviews POST doc: https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+- Google Reviews GET doc: https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+- Google Extended Reviews: https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- Review highlights & TripAdvisor updates: https://dataforseo.com/update/reviews-apis-review-highlights
+
+Would you like me to:
+- Convert these snippets to a full GitHub-ready repo with a Docker Compose dev environment, or
+- Draft a Postgres schema + production-grade worker with token-bucket rate limiting and monitoring metrics?
+
+If you need hands-on or custom pricing for very large loads (thousands of businesses / millions of reviews), please contact our support via the chat box in your DataForSEO dashboard or email info@dataforseo.com. For custom solutions, pricing estimates, or refunds contact anna.chernishenko@dataforseo.com.
+
+If you want, share:
+- number of businesses,
+- average historical reviews per business,
+- desired cadence for incremental updates (e.g., hourly/daily),
+and I’ll draft a scaled scheduler and cost-aware plan tuned to your numbers.
