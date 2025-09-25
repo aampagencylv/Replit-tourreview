@@ -178,7 +178,7 @@ export class DataForSEOService {
     return result;
   }
 
-  private async makeGetRequest(endpoint: string): Promise<any> {
+  async makeGetRequest(endpoint: string): Promise<any> {
     const auth = Buffer.from(`${this.credentials.username}:${this.credentials.password}`).toString('base64');
     
     const response = await fetch(`https://api.dataforseo.com/v3/${endpoint}`, {

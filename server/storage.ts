@@ -85,6 +85,7 @@ export interface IStorage {
   
   // Review Sync Job methods
   getReviewSyncJob(id: string): Promise<ReviewSyncJob | undefined>;
+  getReviewSyncJobs(): Promise<ReviewSyncJob[]>;
   getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]>;
   createReviewSyncJob(job: InsertReviewSyncJob): Promise<ReviewSyncJob>;
   updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined>;
@@ -411,6 +412,10 @@ export class DatabaseStorage implements IStorage {
   async getReviewSyncJob(id: string): Promise<ReviewSyncJob | undefined> {
     const result = await this.db.select().from(reviewSyncJobs).where(eq(reviewSyncJobs.id, id)).limit(1);
     return result[0];
+  }
+
+  async getReviewSyncJobs(): Promise<ReviewSyncJob[]> {
+    return await this.db.select().from(reviewSyncJobs);
   }
 
   async getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]> {

@@ -108,6 +108,113 @@ function startNightlyReviewScheduler() {
     }, 24 * 60 * 60 * 1000);
     
   }, initialDelay);
+
+  // Background polling system for async DataForSEO task completion
+  log("Starting background DataForSEO task polling");
+  setInterval(async () => {
+    try {
+      // Check for pending sync jobs with time budget monitoring
+      const pendingSyncJobs = await storage.getReviewSyncJobs();
+      const pendingTasks = pendingSyncJobs.filter((job: any) => 
+        job.status === 'running' && 
+        job.dataforSeoTaskId && 
+        job.pollingStartedAt &&
+        job.maxPollingMinutes
+      );
+
+      if (pendingTasks.length > 0) {
+        log(`🔍 Background polling: Checking ${pendingTasks.length} pending DataForSEO tasks`);
+
+        for (const job of pendingTasks) {
+          const pollingDurationMinutes = Math.floor(
+            (new Date().getTime() - new Date(job.pollingStartedAt!).getTime()) / (1000 * 60)
+          );
+
+          // Check if job has exceeded time budget
+          if (pollingDurationMinutes > (job.maxPollingMinutes || 45)) {
+            log(`⏰ Task ${job.dataforSeoTaskId} exceeded time budget (${pollingDurationMinutes}m)`);
+            await storage.updateReviewSyncJob(job.id, {
+              status: 'queued_timeout',
+              errorMessage: `Task exceeded ${job.maxPollingMinutes}m time budget`,
+              completedAt: new Date()
+            });
+          } else {
+            // ACTIVE FALLBACK POLLING: Check DataForSEO task status directly
+            try {
+              // Import DataForSEO service for active polling
+              const { dataForSEOService } = await import('./services/dataforseo');
+              
+              const resultsResponse = await dataForSEOService.makeGetRequest(
+                `business_data/google/reviews/task_get/${job.dataforSeoTaskId}`
+              );
+              
+              const task = resultsResponse.tasks?.[0];
+              
+              if (task?.status_code === 20000 && task?.result) {
+                // Task completed - process reviews immediately (fallback for missed pingbacks)
+                const reviews = task.result[0]?.items || [];
+                log(`✅ Active polling: Task ${job.dataforSeoTaskId} completed with ${reviews.length} reviews`);
+                
+                const processedReviews = reviews
+                  .filter((review: any) => review.review_id)
+                  .map((review: any) => ({
+                    businessId: job.businessId,
+                    source: job.source as 'google' | 'tripadvisor',
+                    sourceReviewId: review.review_id!,
+                    reviewerName: review.reviewer_name || 'Anonymous',
+                    reviewerAvatar: review.reviewer_image || null,
+                    rating: (review.rating as any)?.value || review.rating || 3,
+                    reviewText: review.review_text || '',
+                    reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+                    sourceUrl: review.source_url || null,
+                    isApproved: false,
+                    isPublished: false,
+                    tags: [],
+                    sentiment: 'neutral' as const,
+                    response: null,
+                    responseDate: null,
+                    metadata: JSON.stringify(review)
+                  }));
+
+                const importedReviews = await storage.bulkCreateExternalReviews(processedReviews);
+                
+                await storage.updateReviewSyncJob(job.id, {
+                  status: 'completed',
+                  reviewsFound: reviews.length,
+                  reviewsImported: importedReviews.length,
+                  completedAt: new Date()
+                });
+
+                log(`🎉 Active polling complete: ${importedReviews.length} reviews imported for business ${job.businessId}`);
+
+              } else if (task?.status_code && task.status_code !== 40601 && task.status_code !== 40602) {
+                // Task failed with non-retriable error
+                const errorMessage = `DataForSEO task failed with status ${task.status_code}: ${task.status_message}`;
+                await storage.updateReviewSyncJob(job.id, {
+                  status: 'failed',
+                  errorMessage,
+                  completedAt: new Date()
+                });
+                log(`❌ Active polling: ${errorMessage}`);
+              }
+              // For 40601/40602 (retriable), keep monitoring
+
+              // Update last polled timestamp
+              await storage.updateReviewSyncJob(job.id, {
+                lastPolledAt: new Date()
+              });
+
+            } catch (taskError) {
+              log(`⚠️ Active polling error for task ${job.dataforSeoTaskId}: ${taskError}`);
+            }
+          }
+        }
+      }
+
+    } catch (error) {
+      log(`💥 Background polling error: ${error}`);
+    }
+  }, 60000); // Poll every 60 seconds
 }
 
 // Execute nightly comprehensive review sync for all businesses

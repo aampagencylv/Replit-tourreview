@@ -159,7 +159,7 @@ export const reviewSyncJobs = pgTable("review_sync_jobs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   businessId: varchar("business_id").references(() => businesses.id).notNull(),
   source: text("source").notNull(), // "google", "tripadvisor"
-  status: text("status").notNull().default("pending"), // "pending", "running", "completed", "failed"
+  status: text("status").notNull().default("pending"), // "pending", "running", "completed", "failed", "queued_timeout"
   reviewsFound: integer("reviews_found").default(0),
   reviewsImported: integer("reviews_imported").default(0),
   errorMessage: text("error_message"),
@@ -167,6 +167,12 @@ export const reviewSyncJobs = pgTable("review_sync_jobs", {
   completedAt: timestamp("completed_at"),
   nextSyncAt: timestamp("next_sync_at"), // For automatic syncing
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  // Async job tracking fields for DataForSEO integration
+  dataforSeoTaskId: varchar("dataforseo_task_id"), // Track external DataForSEO task ID
+  taskDepth: integer("task_depth").default(50), // Track depth of DataForSEO request
+  pollingStartedAt: timestamp("polling_started_at"), // When polling began
+  maxPollingMinutes: integer("max_polling_minutes").default(45), // Time budget instead of attempt count
+  lastPolledAt: timestamp("last_polled_at") // Last polling attempt timestamp
 });
 
 // Google OAuth tokens storage for businesses
@@ -241,6 +247,9 @@ export const insertReviewWidgetSchema = createInsertSchema(reviewWidgets).omit({
 export const insertReviewSyncJobSchema = createInsertSchema(reviewSyncJobs).omit({
   id: true,
   createdAt: true,
+  dataforSeoTaskId: true,
+  pollingStartedAt: true,
+  lastPolledAt: true
 });
 
 export const insertGoogleOAuthTokenSchema = createInsertSchema(googleOAuthTokens).omit({

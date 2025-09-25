@@ -1619,6 +1619,98 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // DataForSEO pingback endpoint for async task completion - SECURED
+  app.post('/api/dataforseo/pingback', async (req, res) => {
+    try {
+      // CRITICAL SECURITY: Validate pingback token
+      const authToken = req.headers['x-dataforseo-token'] || req.query.token;
+      const expectedToken = process.env.DATAFORSEO_PINGBACK_TOKEN || 'secure-pingback-token-' + Date.now();
+      
+      if (!authToken || authToken !== expectedToken) {
+        console.log('🛡️ Unauthorized pingback attempt - invalid or missing token');
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      
+      console.log('📨 DataForSEO pingback received (authenticated):', JSON.stringify(req.body, null, 2));
+      
+      const { id: taskId, status_code, result } = req.body;
+      
+      // Strict payload validation
+      if (!taskId || typeof taskId !== 'string') {
+        return res.status(400).json({ error: 'Invalid or missing task ID' });
+      }
+      
+      if (typeof status_code !== 'number') {
+        return res.status(400).json({ error: 'Invalid status_code' });
+      }
+
+      // Find corresponding review sync job by DataForSEO task ID
+      const syncJobs = await storage.getReviewSyncJobs();
+      const syncJob = syncJobs.find(job => job.dataforSeoTaskId === taskId);
+      
+      if (!syncJob) {
+        console.log(`⚠️ No sync job found for DataForSEO task ID: ${taskId}`);
+        return res.status(404).json({ error: 'Sync job not found' });
+      }
+
+      // Process successful completion
+      if (status_code === 20000 && result?.[0]?.items) {
+        const reviews = result[0].items;
+        console.log(`✅ DataForSEO pingback: ${reviews.length} reviews received for job ${syncJob.id}`);
+        
+        // Process and import reviews using existing logic
+        const processedReviews = reviews
+          .filter((review: any) => review.review_id)
+          .map((review: any) => ({
+            businessId: syncJob.businessId,
+            source: syncJob.source as 'google' | 'tripadvisor',
+            sourceReviewId: review.review_id!,
+            reviewerName: review.reviewer_name || 'Anonymous',
+            reviewerAvatar: review.reviewer_image || null,
+            rating: (review.rating as any)?.value || review.rating || 3,
+            reviewText: review.review_text || '',
+            reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+            sourceUrl: review.source_url || null,
+            isApproved: false,
+            isPublished: false,
+            tags: [],
+            sentiment: 'neutral' as const,
+            response: null,
+            responseDate: null,
+            metadata: JSON.stringify(review)
+          }));
+
+        const importedReviews = await storage.bulkCreateExternalReviews(processedReviews);
+        
+        // Update sync job as completed
+        await storage.updateReviewSyncJob(syncJob.id, {
+          status: 'completed',
+          reviewsFound: reviews.length,
+          reviewsImported: importedReviews.length,
+          completedAt: new Date()
+        });
+
+        console.log(`🎉 Pingback processing complete: ${importedReviews.length} reviews imported for business ${syncJob.businessId}`);
+        
+      } else {
+        // Handle failures
+        const errorMessage = `DataForSEO task failed with status ${status_code}`;
+        await storage.updateReviewSyncJob(syncJob.id, {
+          status: 'failed',
+          errorMessage,
+          completedAt: new Date()
+        });
+        console.log(`❌ DataForSEO pingback failed: ${errorMessage}`);
+      }
+
+      res.json({ success: true });
+      
+    } catch (error) {
+      console.error('💥 Error processing DataForSEO pingback:', error);
+      res.status(500).json({ error: 'Failed to process pingback' });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
