@@ -38,6 +38,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
       toast({
         title: 'Success',
         description: 'Reviews synced successfully!',
@@ -155,15 +156,20 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
           {/* Rest of the reviews content goes here */}
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 dark:text-gray-400">Total Reviews</p>
-                <p className="text-2xl font-bold">{reviews.length}</p>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Total Available</p>
+                <p className="text-2xl font-bold text-blue-600" data-testid="text-total-reviews">
+                  {(business?.googleReviewCount || 0) + (business?.tripadvisorReviewCount || 0)}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Google: {business?.googleReviewCount || 0} • TripAdvisor: {business?.tripadvisorReviewCount || 0}
+                </p>
               </div>
-              <MessageSquare className="h-8 w-8 text-blue-600" />
+              <Globe className="h-8 w-8 text-blue-600" />
             </div>
           </CardContent>
         </Card>
@@ -172,26 +178,15 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 dark:text-gray-400">Approved</p>
-                <p className="text-2xl font-bold text-green-600">
-                  {reviews.filter(r => r.isApproved).length}
+                <p className="text-sm text-gray-600 dark:text-gray-400">Imported</p>
+                <p className="text-2xl font-bold text-green-600" data-testid="text-imported-reviews">
+                  {reviews.length}
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {reviews.filter(r => r.isApproved).length} approved • {reviews.filter(r => r.isPublished).length} published
                 </p>
               </div>
-              <Check className="h-8 w-8 text-green-600" />
-            </div>
-          </CardContent>
-        </Card>
-        
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-gray-600 dark:text-gray-400">Published</p>
-                <p className="text-2xl font-bold text-purple-600">
-                  {reviews.filter(r => r.isPublished).length}
-                </p>
-              </div>
-              <Eye className="h-8 w-8 text-purple-600" />
+              <MessageSquare className="h-8 w-8 text-green-600" />
             </div>
           </CardContent>
         </Card>
@@ -201,14 +196,42 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Avg Rating</p>
-                <p className="text-2xl font-bold text-yellow-600">
+                <p className="text-2xl font-bold text-yellow-600" data-testid="text-avg-rating">
                   {reviews.length > 0 ? 
                     (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1) : 
                     '0.0'
                   }
                 </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  From {reviews.length} imported reviews
+                </p>
               </div>
               <Star className="h-8 w-8 text-yellow-600" />
+            </div>
+          </CardContent>
+        </Card>
+        
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-600 dark:text-gray-400">Last Sync</p>
+                <p className="text-lg font-bold text-purple-600" data-testid="text-last-sync">
+                  {business?.lastSyncDate ? 
+                    new Date(business.lastSyncDate).toLocaleDateString('en-US', { 
+                      month: 'short', 
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    }) : 
+                    'Never'
+                  }
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  {business?.lastSyncDate ? 'Automated nightly sync' : 'Click sync to start'}
+                </p>
+              </div>
+              <Calendar className="h-8 w-8 text-purple-600" />
             </div>
           </CardContent>
         </Card>

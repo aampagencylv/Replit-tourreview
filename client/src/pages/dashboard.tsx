@@ -4,13 +4,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Video, Plus, Link, BarChart, Heart, Code, Share, Bell, ArrowUp, Play, Download } from "lucide-react";
+import { Video, Plus, Link, BarChart, Heart, Code, Share, Bell, ArrowUp, Play, Download, Star } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import CampaignForm from "@/components/campaign-form";
 import VideoPlayer from "@/components/video-player";
 import EmbedCodeGenerator from "@/components/embed-code-generator";
 import { useToast } from "@/hooks/use-toast";
-import type { Campaign, Testimonial, ThankYouVideo } from "@shared/schema";
+import type { Campaign, Testimonial, ThankYouVideo, Business } from "@shared/schema";
 
 interface DashboardProps {
   businessId: string;
@@ -22,6 +22,11 @@ export default function Dashboard({ businessId }: DashboardProps) {
   const [showVideoPlayer, setShowVideoPlayer] = useState(false);
   const [showEmbedCode, setShowEmbedCode] = useState(false);
   const [selectedTestimonial, setSelectedTestimonial] = useState<Testimonial | null>(null);
+
+  // Fetch business data
+  const { data: business } = useQuery<Business>({
+    queryKey: ['/api/businesses', businessId],
+  });
 
   // Fetch campaigns
   const { data: campaigns = [], isLoading: campaignsLoading } = useQuery<Campaign[]>({
@@ -159,14 +164,16 @@ export default function Dashboard({ businessId }: DashboardProps) {
             <CardContent className="p-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium text-muted-foreground">This Month</p>
-                  <p className="text-2xl font-bold text-foreground">{thisMonth}</p>
+                  <p className="text-sm font-medium text-muted-foreground">Total Reviews</p>
+                  <p className="text-2xl font-bold text-foreground" data-testid="text-dashboard-total-reviews">
+                    {business ? (business.googleReviewCount || 0) + (business.tripadvisorReviewCount || 0) : 0}
+                  </p>
                 </div>
-                <div className="h-12 w-12 bg-purple-500/10 rounded-lg flex items-center justify-center">
-                  <Video className="h-6 w-6 text-purple-600" />
+                <div className="h-12 w-12 bg-green-500/10 rounded-lg flex items-center justify-center">
+                  <Star className="h-6 w-6 text-green-600" />
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">New testimonials</p>
+              <p className="text-xs text-muted-foreground mt-2">Google + TripAdvisor reviews</p>
             </CardContent>
           </Card>
         </div>
