@@ -950,14 +950,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const placeId = business.googleReviewUrl ? 
         extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined;
       
-      const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
-        req.params.businessId, 
-        business.name, 
-        placeId,
-        [source]
-      );
-
-      const sourceData = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+      let sourceData: any;
+      
+      if (source === 'tripadvisor') {
+        // Use comprehensive method for TripAdvisor which handles url_path properly
+        console.log('Using comprehensive TripAdvisor sync for legacy endpoint');
+        await dataForSEOService.getTripAdvisorReviewsComprehensive(
+          req.params.businessId, 
+          business.name, 
+          business.tripadvisorReviewUrl || undefined,
+          'United States',
+          100 // Lightweight depth
+        );
+        sourceData = { reviews: [], totalCount: 0 }; // Results will come via webhook
+      } else {
+        // Use lightweight method for Google
+        const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
+          req.params.businessId, 
+          business.name, 
+          placeId,
+          [source]
+        );
+        sourceData = reviewData.google;
+      }
 
       res.json({
         success: true,
@@ -1816,7 +1831,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         rawBody = req.body;
       }
       
-      const payload = JSON.parse(rawBody.toString());
+      // Parse the JSON payload (handle case where body is already parsed)
+      const payload = typeof rawBody === 'string' ? JSON.parse(rawBody) : 
+                     rawBody instanceof Buffer ? JSON.parse(rawBody.toString()) :
+                     rawBody;
       console.log('📦 Postback payload received:', {
         tasksCount: payload.tasks?.length || 0,
         firstTaskId: payload.tasks?.[0]?.id
@@ -1962,6 +1980,81 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error('💥 Error processing DataForSEO postback:', error);
       // Still return 200 OK to prevent retries for malformed payloads
       res.status(200).send('ERROR');
+    }
+  });
+
+  // TEMPORARY: Manual DataForSEO import endpoint for immediate data access
+  app.post('/api/admin/import-dataforseo-json', async (req, res) => {
+    try {
+      const adminSecret = req.headers['x-admin-secret'];
+      if (adminSecret !== 'temp-import-12345') {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+
+      const { businessId, source, dataforSeoResults } = req.body;
+      
+      if (!businessId || !source || !dataforSeoResults) {
+        return res.status(400).json({ error: 'Missing required fields: businessId, source, dataforSeoResults' });
+      }
+
+      console.log(`🔧 Manual import started for business ${businessId}, source: ${source}`);
+      console.log(`📊 Processing ${dataforSeoResults.length} DataForSEO results`);
+
+      let totalImported = 0;
+      
+      for (const result of dataforSeoResults) {
+        if (!result.result || !Array.isArray(result.result)) continue;
+        
+        for (const item of result.result) {
+          if (!item.reviews_data || !Array.isArray(item.reviews_data)) continue;
+          
+          const reviewsToInsert = item.reviews_data.map((review: any) => ({
+            businessId: businessId,
+            source: source.toLowerCase(),
+            sourceReviewId: review.review_id || review.id || `${review.reviewer_name}_${review.timestamp}`,
+            reviewerName: review.reviewer_name || 'Anonymous',
+            reviewerAvatar: review.reviewer_image?.url || null,
+            rating: review.rating || 5,
+            reviewText: review.review_text || '',
+            reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(),
+            sourceUrl: review.url || null,
+            isApproved: true,
+            isPublished: true,
+            tags: [],
+            sentiment: review.rating >= 4 ? 'positive' : review.rating >= 3 ? 'neutral' : 'negative',
+            metadata: JSON.stringify({
+              images: review.images || [],
+              helpful_count: review.helpful_count || 0,
+              extended_metadata: review
+            }),
+            lastSyncedAt: new Date(),
+            createdAt: new Date(),
+            updatedAt: new Date()
+          }));
+
+          if (reviewsToInsert.length > 0) {
+            await storage.bulkCreateExternalReviews(reviewsToInsert);
+            totalImported += reviewsToInsert.length;
+          }
+        }
+      }
+
+      // Update business sync stats
+      await storage.updateBusiness(businessId, {
+        lastSyncDate: new Date(),
+        ...(source.toLowerCase() === 'google' ? { lastGoogleSyncCount: totalImported } : { lastTripAdvisorSyncCount: totalImported })
+      });
+
+      console.log(`✅ Manual import completed: ${totalImported} reviews imported`);
+      res.json({ 
+        success: true, 
+        reviewsImported: totalImported,
+        message: `Successfully imported ${totalImported} ${source} reviews`
+      });
+
+    } catch (error) {
+      console.error('❌ Manual import failed:', error);
+      res.status(500).json({ error: 'Import failed', details: (error as Error).message });
     }
   });
 

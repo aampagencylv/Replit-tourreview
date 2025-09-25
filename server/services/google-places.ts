@@ -84,9 +84,10 @@ class GooglePlacesService {
   private baseUrl = 'https://maps.googleapis.com/maps/api/place';
 
   constructor() {
-    this.apiKey = process.env.GOOGLE_PLACES_API_KEY!;
+    this.apiKey = process.env.GOOGLE_PLACES_API_KEY || '';
     if (!this.apiKey) {
-      throw new Error('GOOGLE_PLACES_API_KEY environment variable is required');
+      console.warn('⚠️ GOOGLE_PLACES_API_KEY not configured - Google Places features disabled');
+      return;
     }
   }
 

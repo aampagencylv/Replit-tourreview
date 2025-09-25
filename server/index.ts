@@ -4,8 +4,8 @@ import { setupVite, serveStatic, log } from "./vite";
 import { storage } from "./storage";
 
 const app = express();
-app.use(express.json({ limit: '100mb' })); // Increased for DataForSEO webhook payloads
-app.use(express.urlencoded({ extended: false, limit: '100mb' }));
+app.use(express.json({ limit: '200mb' })); // Increased for DataForSEO webhook payloads
+app.use(express.urlencoded({ extended: false, limit: '200mb' }));
 
 app.use((req, res, next) => {
   const start = Date.now();
