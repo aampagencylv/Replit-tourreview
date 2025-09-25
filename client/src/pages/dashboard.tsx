@@ -72,6 +72,7 @@ export default function Dashboard({ businessId }: DashboardProps) {
             <nav className="hidden md:flex items-center space-x-8">
               <a href="/" className="text-foreground hover:text-primary transition-colors">Dashboard</a>
               <a href="/contacts" className="text-muted-foreground hover:text-primary transition-colors">Contacts</a>
+              <a href="/reviews" className="text-muted-foreground hover:text-primary transition-colors">Reviews</a>
               <a href="#" className="text-muted-foreground hover:text-primary transition-colors">Analytics</a>
               <a href="/settings" className="text-muted-foreground hover:text-primary transition-colors">Settings</a>
             </nav>

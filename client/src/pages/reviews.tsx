@@ -7,10 +7,11 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { 
   Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
-  Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin
+  Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code
 } from 'lucide-react';
 import { queryClient, apiRequest } from '@/lib/queryClient';
 import { useToast } from '@/hooks/use-toast';
+import ReviewWidgetGenerator from '@/components/review-widget-generator';
 import type { ExternalReview, Business } from '@shared/schema';
 
 interface ReviewsPageProps {
@@ -142,6 +143,16 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
           </Button>
         </div>
       </div>
+
+      {/* Tabs */}
+      <Tabs defaultValue="reviews" className="w-full">
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="reviews">Review Management</TabsTrigger>
+          <TabsTrigger value="widgets">Website Widgets</TabsTrigger>
+        </TabsList>
+        
+        <TabsContent value="reviews" className="space-y-6 mt-6">
+          {/* Rest of the reviews content goes here */}
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -375,6 +386,12 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
           ))
         )}
       </div>
+        </TabsContent>
+        
+        <TabsContent value="widgets" className="space-y-6 mt-6">
+          <ReviewWidgetGenerator businessId={businessId} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

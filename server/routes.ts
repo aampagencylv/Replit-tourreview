@@ -731,6 +731,295 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Public API endpoints for widgets (no authentication required)
+  app.get('/api/public/businesses/:businessId/reviews', async (req, res) => {
+    try {
+      // Set CORS headers for widget embedding
+      res.header('Access-Control-Allow-Origin', '*');
+      res.header('Access-Control-Allow-Methods', 'GET');
+      res.header('Access-Control-Allow-Headers', 'Content-Type');
+
+      const reviews = await storage.getExternalReviewsByBusiness(req.params.businessId);
+      
+      // Only return published and approved reviews
+      const publishedReviews = reviews
+        .filter(review => review.isPublished && review.isApproved)
+        .map(review => ({
+          id: review.id,
+          rating: review.rating,
+          reviewText: review.reviewText,
+          reviewerName: review.reviewerName,
+          reviewerAvatar: review.reviewerAvatar,
+          reviewDate: review.reviewDate,
+          source: review.source,
+          sourceUrl: review.sourceUrl
+        }));
+
+      res.json({
+        reviews: publishedReviews,
+        totalCount: publishedReviews.length,
+        averageRating: publishedReviews.length > 0 
+          ? publishedReviews.reduce((acc, r) => acc + r.rating, 0) / publishedReviews.length 
+          : 0
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: 'Unable to fetch reviews' });
+    }
+  });
+
+  // Widget embed script endpoint
+  app.get('/widgets/:businessId.js', async (req, res) => {
+    try {
+      // Set proper content type and CORS headers
+      res.header('Content-Type', 'application/javascript');
+      res.header('Access-Control-Allow-Origin', '*');
+      res.header('Cache-Control', 'public, max-age=3600'); // Cache for 1 hour
+
+      const businessId = req.params.businessId;
+      
+      // Generate the widget JavaScript code
+      const widgetScript = `
+(function() {
+  const BUSINESS_ID = '${businessId}';
+  const API_BASE_URL = '${req.protocol}://${req.get('host')}';
+  
+  // Widget styles
+  const styles = \`
+    .reviews-widget {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      max-width: 600px;
+      margin: 0 auto;
+      padding: 20px;
+      background: #fff;
+      border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+    }
+    .reviews-widget-header {
+      text-align: center;
+      margin-bottom: 24px;
+    }
+    .reviews-widget-title {
+      font-size: 24px;
+      font-weight: 600;
+      color: #1f2937;
+      margin: 0 0 8px 0;
+    }
+    .reviews-widget-summary {
+      font-size: 14px;
+      color: #6b7280;
+      margin: 0;
+    }
+    .reviews-widget-stats {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      margin: 16px 0;
+    }
+    .reviews-widget-rating {
+      font-size: 18px;
+      font-weight: 600;
+      color: #1f2937;
+    }
+    .reviews-widget-stars {
+      color: #fbbf24;
+    }
+    .reviews-widget-count {
+      font-size: 14px;
+      color: #6b7280;
+    }
+    .reviews-widget-list {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .reviews-widget-item {
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      padding: 16px;
+    }
+    .reviews-widget-item-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .reviews-widget-avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: #e5e7eb;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #6b7280;
+      font-weight: 500;
+    }
+    .reviews-widget-item-meta {
+      flex: 1;
+    }
+    .reviews-widget-reviewer {
+      font-weight: 500;
+      color: #1f2937;
+      margin: 0 0 4px 0;
+    }
+    .reviews-widget-item-rating {
+      color: #fbbf24;
+      font-size: 14px;
+    }
+    .reviews-widget-text {
+      color: #374151;
+      line-height: 1.5;
+      margin: 0;
+    }
+    .reviews-widget-source {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #6b7280;
+    }
+    .reviews-widget-loading {
+      text-align: center;
+      color: #6b7280;
+      padding: 40px;
+    }
+    .reviews-widget-error {
+      text-align: center;
+      color: #dc2626;
+      padding: 40px;
+    }
+    @media (max-width: 640px) {
+      .reviews-widget {
+        margin: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+    }
+  \`;
+
+  // Create widget container
+  function createWidget(containerId, options = {}) {
+    const container = document.getElementById(containerId);
+    if (!container) {
+      console.error('Reviews widget container not found:', containerId);
+      return;
+    }
+
+    // Add styles to page
+    if (!document.getElementById('reviews-widget-styles')) {
+      const styleEl = document.createElement('style');
+      styleEl.id = 'reviews-widget-styles';
+      styleEl.textContent = styles;
+      document.head.appendChild(styleEl);
+    }
+
+    // Set loading state
+    container.innerHTML = \`
+      <div class="reviews-widget">
+        <div class="reviews-widget-loading">Loading reviews...</div>
+      </div>
+    \`;
+
+    // Fetch reviews
+    fetch(\`\${API_BASE_URL}/api/public/businesses/\${BUSINESS_ID}/reviews\`)
+      .then(response => response.json())
+      .then(data => {
+        if (data.reviews && data.reviews.length > 0) {
+          renderReviews(container, data, options);
+        } else {
+          container.innerHTML = \`
+            <div class="reviews-widget">
+              <div class="reviews-widget-header">
+                <h3 class="reviews-widget-title">Customer Reviews</h3>
+                <p class="reviews-widget-summary">No reviews available yet.</p>
+              </div>
+            </div>
+          \`;
+        }
+      })
+      .catch(error => {
+        console.error('Error loading reviews:', error);
+        container.innerHTML = \`
+          <div class="reviews-widget">
+            <div class="reviews-widget-error">Unable to load reviews</div>
+          </div>
+        \`;
+      });
+  }
+
+  function renderReviews(container, data, options) {
+    const { reviews, totalCount, averageRating } = data;
+    const maxReviews = options.maxReviews || 5;
+    const displayReviews = reviews.slice(0, maxReviews);
+    
+    const renderStars = (rating) => {
+      return '★'.repeat(Math.floor(rating)) + '☆'.repeat(5 - Math.floor(rating));
+    };
+
+    const reviewsHtml = displayReviews.map(review => \`
+      <div class="reviews-widget-item">
+        <div class="reviews-widget-item-header">
+          <div class="reviews-widget-avatar">
+            \${review.reviewerAvatar 
+              ? \`<img src="\${review.reviewerAvatar}" alt="\${review.reviewerName}" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">\`
+              : review.reviewerName.charAt(0).toUpperCase()
+            }
+          </div>
+          <div class="reviews-widget-item-meta">
+            <p class="reviews-widget-reviewer">\${review.reviewerName}</p>
+            <div class="reviews-widget-item-rating">\${renderStars(review.rating)}</div>
+          </div>
+        </div>
+        <p class="reviews-widget-text">\${review.reviewText}</p>
+        <div class="reviews-widget-source">
+          via \${review.source.charAt(0).toUpperCase() + review.source.slice(1)}
+          \${review.sourceUrl ? \`• <a href="\${review.sourceUrl}" target="_blank" style="color: #3b82f6; text-decoration: none;">View original</a>\` : ''}
+        </div>
+      </div>
+    \`).join('');
+
+    container.innerHTML = \`
+      <div class="reviews-widget">
+        <div class="reviews-widget-header">
+          <h3 class="reviews-widget-title">Customer Reviews</h3>
+          <div class="reviews-widget-stats">
+            <span class="reviews-widget-rating">\${averageRating.toFixed(1)}</span>
+            <span class="reviews-widget-stars">\${renderStars(averageRating)}</span>
+            <span class="reviews-widget-count">(\${totalCount} reviews)</span>
+          </div>
+        </div>
+        <div class="reviews-widget-list">
+          \${reviewsHtml}
+        </div>
+      </div>
+    \`;
+  }
+
+  // Global widget API
+  window.ReviewsWidget = {
+    create: createWidget
+  };
+
+  // Auto-initialize if container exists
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      if (document.getElementById('reviews-widget')) {
+        createWidget('reviews-widget');
+      }
+    });
+  } else {
+    if (document.getElementById('reviews-widget')) {
+      createWidget('reviews-widget');
+    }
+  }
+})();
+      `;
+
+      res.send(widgetScript);
+    } catch (error: any) {
+      res.status(500).send('// Widget unavailable');
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
