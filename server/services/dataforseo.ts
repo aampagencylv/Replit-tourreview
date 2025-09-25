@@ -473,47 +473,22 @@ export class DataForSEOService {
     totalDesired: number = 500
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🎆 INITIAL SETUP: Getting ALL existing reviews for new account (target: ${totalDesired})`);
+      console.log(`🎆 INITIAL SETUP: Getting ALL existing reviews for new account`);
       
-      // NEW ACCOUNT STRATEGY: 50-review batches until all reviews found
-      const batchSize = 50; // 5 billing units per batch - cost-efficient
-      const maxBatches = Math.ceil(totalDesired / batchSize);
-      const allReviews: InsertExternalReview[] = [];
+      // FIX: DataForSEO doesn't support pagination - make single large call
+      // Use large depth to get all reviews in one API call (DataForSEO max is 4490)
+      const maxDepth = Math.min(totalDesired, 1000); // Conservative limit to avoid excessive costs
       
-      console.log(`📦 COMPREHENSIVE STRATEGY: Up to ${maxBatches} batches of ${batchSize} reviews (5 billing units each)`);
+      console.log(`📦 FIXED STRATEGY: Single API call with depth=${maxDepth} to get all reviews`);
+      console.log(`💰 Cost: ~${Math.ceil(maxDepth / 10)} billing units (actual cost based on reviews returned)`);
       
-      for (let batchNum = 1; batchNum <= maxBatches; batchNum++) {
-        console.log(`📤 Setup Batch ${batchNum}: Fetching ${batchSize} reviews...`);
-        
-        const batchReviews = await this.getGoogleReviewsBatch(
-          businessId, 
-          businessName, 
-          placeId, 
-          location, 
-          batchSize // Always 50 reviews = 5 billing units
-        );
-        
-        // Dedupe by review_id across batches
-        const newReviews = batchReviews.filter(review => 
-          !allReviews.some(existing => existing.sourceReviewId === review.sourceReviewId)
-        );
-        
-        allReviews.push(...newReviews);
-        console.log(`✅ Setup Batch ${batchNum}: ${batchReviews.length} fetched, ${newReviews.length} new (total: ${allReviews.length})`);
-        
-        // Stop if no new reviews found (reached end of all reviews for this business)
-        if (newReviews.length === 0 || batchReviews.length < batchSize) {
-          console.log(`🏁 Account setup complete: ${allReviews.length} total reviews imported`);
-          break;
-        }
-        
-        // Rate limiting between batches  
-        if (batchNum < maxBatches) {
-          const delayMs = 8000; // 8 seconds between batches
-          console.log(`⏳ Rate limiting: Waiting ${delayMs/1000}s before next batch...`);
-          await new Promise(resolve => setTimeout(resolve, delayMs));
-        }
-      }
+      const allReviews = await this.getGoogleReviewsBatch(
+        businessId, 
+        businessName, 
+        placeId, 
+        location, 
+        maxDepth // Get all reviews in single call
+      );
       
       console.log(`🎉 ACCOUNT SETUP COMPLETE: ${allReviews.length} total reviews imported for ${businessName}`);
       return allReviews;
