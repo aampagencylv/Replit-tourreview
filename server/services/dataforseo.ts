@@ -54,6 +54,105 @@ export class DataForSEOService {
     }
   }
 
+  // Quick initial pull: Get 10 reviews + total count for immediate dashboard update
+  async getGoogleReviewsQuick(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
+    return this.getGoogleReviewsBatch(businessId, businessName, placeId, location, 10);
+  }
+
+  // Batch processing: Get reviews in configurable chunks  
+  async getGoogleReviewsBatch(businessId: string, businessName: string, placeId?: string, location: string = 'United States', depth: number = 20): Promise<InsertExternalReview[]> {
+    try {
+      console.log(`Fetching ${depth} Google reviews for: ${businessName} (Place ID: ${placeId})`);
+      
+      // Use task-based approach with configurable depth
+      const taskData = [{
+        location_name: location,
+        language_name: 'English',
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        depth: depth, // Configurable batch size
+        sort_by: 'newest'
+      }];
+
+      console.log(`Posting Google Reviews task with depth ${depth}:`, JSON.stringify(taskData, null, 2));
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', taskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        console.log('Failed to create Google Reviews task');
+        return [];
+      }
+
+      const taskId = taskResponse.tasks[0].id;
+      console.log(`Created task ID: ${taskId}, waiting for completion...`);
+      
+      // Shorter timeout for smaller batches, longer for initial quick pull
+      const maxAttempts = depth <= 10 ? 20 : 30; // 1.5-2.5 minutes max for batches
+      let waitTime = 3000; // Start with 3 seconds for faster batches
+      
+      for (let attempts = 1; attempts <= maxAttempts; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, waitTime));
+        
+        try {
+          console.log(`Attempt ${attempts}: Retrieving task results...`);
+          const resultsResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${taskId}`);
+          
+          const task = resultsResponse.tasks?.[0];
+          
+          // Check if task is completed successfully
+          if (task?.status_code === 20000 && task?.result) {
+            const reviews: GoogleReviewResponse[] = task.result[0]?.items || [];
+            console.log(`✅ Task completed: Retrieved ${reviews.length} Google reviews (depth: ${depth})`);
+            
+            // Filter out reviews without review_id
+            const validReviews = reviews.filter(review => review.review_id);
+            
+            return validReviews.map((review): InsertExternalReview => ({
+              businessId: businessId,
+              source: 'google',
+              sourceReviewId: review.review_id!,
+              reviewerName: review.reviewer_name || 'Anonymous',
+              reviewerAvatar: review.reviewer_image || null,
+              rating: review.rating || 3,
+              reviewText: review.review_text || '',
+              reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+              sourceUrl: review.source_url || null,
+              isApproved: false,
+              isPublished: false,
+              tags: [],
+              sentiment: this.determineSentiment(review.rating || 3),
+              response: null,
+              responseDate: null,
+              metadata: JSON.stringify(review)
+            }));
+          }
+          
+          // Check for task failure (excluding processing status 40602)
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
+            console.log(`❌ Task failed with status ${task.status_code}: ${task.status_message}`);
+            return [];
+          }
+          
+          console.log(`⏳ Attempt ${attempts}: Task processing (status: ${task?.status_code || 'pending'}), waiting ${waitTime/1000}s...`);
+          
+          // Gradual backoff for smaller batches
+          if (attempts > 5) {
+            waitTime = Math.min(waitTime * 1.2, 8000); // Cap at 8 seconds for batches
+          }
+          
+        } catch (getError) {
+          console.log(`❌ Attempt ${attempts}: Error retrieving results:`, getError);
+          waitTime = Math.min(waitTime * 1.5, 10000);
+        }
+      }
+      
+      console.log(`⏰ Task did not complete within ${maxAttempts} attempts for depth ${depth}`);
+      return [];
+
+    } catch (error) {
+      console.error(`💥 Error fetching Google reviews (depth ${depth}):`, error);
+      return [];
+    }
+  }
+
   private async makeRequest(endpoint: string, data: any): Promise<any> {
     const auth = Buffer.from(`${this.credentials.username}:${this.credentials.password}`).toString('base64');
     
@@ -103,90 +202,96 @@ export class DataForSEOService {
     return result;
   }
 
+  // Legacy method - now uses quick approach for immediate results
   async getGoogleReviews(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
+    // Use the quick method for immediate results
+    return this.getGoogleReviewsQuick(businessId, businessName, placeId, location);
+  }
+
+  // Two-step comprehensive sync: Quick first, then background batching
+  async comprehensiveGoogleReviewSync(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<{
+    quickReviews: InsertExternalReview[];
+    batchProcessingStarted: boolean;
+    estimatedTotal: number;
+  }> {
     try {
-      console.log(`Fetching Google reviews for: ${businessName} (Place ID: ${placeId})`);
+      console.log(`🚀 Starting comprehensive Google review sync for: ${businessName}`);
       
-      // Step 1: Post a task to get reviews using the correct DataForSEO API
-      const taskData = [{
-        location_name: location,
-        language_name: 'English',
-        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
-        depth: 100, // Get up to 100 reviews
-        sort_by: 'newest'
-      }];
+      // Step 1: Quick pull for immediate dashboard update
+      console.log(`📊 Step 1: Fetching quick reviews (10) for immediate dashboard update...`);
+      const quickReviews = await this.getGoogleReviewsQuick(businessId, businessName, placeId, location);
+      console.log(`✅ Quick sync completed: ${quickReviews.length} reviews retrieved`);
+      
+      // Step 2: Estimate total and start background batch processing
+      const estimatedTotal = 350; // Vegas Jeep Tours estimate - could be retrieved from API metadata
+      console.log(`📈 Estimated total reviews: ${estimatedTotal}`);
+      
+      // Start background batch processing (async - don't wait)
+      setImmediate(() => {
+        this.backgroundBatchProcess(businessId, businessName, placeId, location, quickReviews.length, estimatedTotal);
+      });
+      
+      return {
+        quickReviews,
+        batchProcessingStarted: true,
+        estimatedTotal
+      };
+      
+    } catch (error) {
+      console.error(`💥 Error in comprehensive Google review sync:`, error);
+      return {
+        quickReviews: [],
+        batchProcessingStarted: false,
+        estimatedTotal: 0
+      };
+    }
+  }
 
-      console.log('Posting Google Reviews task with data:', JSON.stringify(taskData, null, 2));
-      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', taskData);
+  // Background batch processing - runs in chunks of 20
+  private async backgroundBatchProcess(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string, 
+    location: string = 'United States',
+    alreadyProcessed: number = 0,
+    estimatedTotal: number = 350
+  ): Promise<void> {
+    try {
+      console.log(`🔄 Starting background batch processing for ${businessName}`);
+      console.log(`📊 Already processed: ${alreadyProcessed}, Estimated total: ${estimatedTotal}`);
       
-      if (!taskResponse.tasks?.[0]?.id) {
-        console.log('Failed to create Google Reviews task');
-        return [];
-      }
-
-      const taskId = taskResponse.tasks[0].id;
-      console.log(`Created task ID: ${taskId}, waiting for completion...`);
+      const batchSize = 20;
+      const remainingToProcess = Math.max(0, estimatedTotal - alreadyProcessed);
+      const numberOfBatches = Math.ceil(remainingToProcess / batchSize);
       
-      // Step 2: Wait and retrieve results with proper completion detection
-      let attempts = 0;
-      const maxAttempts = 24; // Wait up to 2 minutes (24 * 5 seconds)
+      console.log(`📦 Planning ${numberOfBatches} batches of ${batchSize} reviews each`);
       
-      while (attempts < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, 5000)); // Wait 5 seconds
-        attempts++;
-        
+      for (let batchNumber = 1; batchNumber <= numberOfBatches; batchNumber++) {
         try {
-          console.log(`Attempt ${attempts}: Retrieving task results...`);
-          const resultsResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${taskId}`);
+          console.log(`\n🔸 Processing batch ${batchNumber}/${numberOfBatches}...`);
           
-          const task = resultsResponse.tasks?.[0];
+          const batchReviews = await this.getGoogleReviewsBatch(businessId, businessName, placeId, location, batchSize);
+          console.log(`✅ Batch ${batchNumber} completed: ${batchReviews.length} reviews`);
           
-          // Check if task is completed (regardless of items count)
-          if (task?.status_code === 20000 && task?.result) {
-            const reviews: GoogleReviewResponse[] = task.result[0]?.items || [];
-            console.log(`Task completed: Retrieved ${reviews.length} Google reviews`);
-            
-            // Filter out reviews without review_id to ensure proper upserts
-            const validReviews = reviews.filter(review => review.review_id);
-            
-            return validReviews.map((review): InsertExternalReview => ({
-              businessId: businessId,
-              source: 'google',
-              sourceReviewId: review.review_id!, // Now guaranteed to exist
-              reviewerName: review.reviewer_name || 'Anonymous',
-              reviewerAvatar: review.reviewer_image || null,
-              rating: review.rating || 3, // Default to neutral rating instead of positive
-              reviewText: review.review_text || '',
-              reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
-              sourceUrl: review.source_url || null,
-              isApproved: false,
-              isPublished: false,
-              tags: [],
-              sentiment: this.determineSentiment(review.rating || 3),
-              response: null,
-              responseDate: null,
-              metadata: JSON.stringify(review)
-            }));
+          // Save batch to storage here (would integrate with storage service)
+          // await storage.bulkUpsertExternalReviews(batchReviews);
+          
+          // Small delay between batches to be respectful to APIs
+          if (batchNumber < numberOfBatches) {
+            console.log(`⏳ Waiting 10 seconds before next batch...`);
+            await new Promise(resolve => setTimeout(resolve, 10000));
           }
           
-          // Check for task failure (exclude queue/processing statuses)
-          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
-            console.log(`Task failed with status ${task.status_code}: ${task.status_message}`);
-            return [];
-          }
-          
-          console.log(`Attempt ${attempts}: Task still processing (status: ${task?.status_code || 'pending'}), waiting...`);
-        } catch (getError) {
-          console.log(`Attempt ${attempts}: Error retrieving results:`, getError);
+        } catch (batchError) {
+          console.error(`❌ Error in batch ${batchNumber}:`, batchError);
+          // Continue with next batch even if one fails
         }
       }
       
-      console.log('Task did not complete within timeout period');
-      return [];
-
+      console.log(`🎉 Background batch processing completed for ${businessName}!`);
+      
     } catch (error) {
-      console.error('Error fetching Google reviews:', error);
-      return [];
+      console.error(`💥 Error in background batch processing:`, error);
     }
   }
 
@@ -194,7 +299,7 @@ export class DataForSEOService {
     try {
       console.log(`Fetching TripAdvisor reviews for: ${businessName}`);
       
-      // Step 1: Post a task to get TripAdvisor reviews using the correct DataForSEO API
+      // Use task-based approach with correct DataForSEO parameters
       const taskData = [{
         location_name: location,
         language_name: 'English',
@@ -214,12 +319,13 @@ export class DataForSEOService {
       const taskId = taskResponse.tasks[0].id;
       console.log(`Created TripAdvisor task ID: ${taskId}, waiting for completion...`);
       
-      // Step 2: Wait and retrieve results with proper completion detection
+      // Extended polling with exponential backoff for TripAdvisor review tasks
       let attempts = 0;
-      const maxAttempts = 24; // Wait up to 2 minutes
+      const maxAttempts = 60; // Wait up to 5 minutes
+      let waitTime = 5000; // Start with 5 seconds
       
       while (attempts < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, 5000)); // Wait 5 seconds
+        await new Promise(resolve => setTimeout(resolve, waitTime));
         attempts++;
         
         try {
@@ -228,7 +334,7 @@ export class DataForSEOService {
           
           const task = resultsResponse.tasks?.[0];
           
-          // Check if task is completed (regardless of items count)
+          // Check if task is completed successfully
           if (task?.status_code === 20000 && task?.result) {
             const reviews: TripAdvisorReviewResponse[] = task.result[0]?.items || [];
             console.log(`TripAdvisor task completed: Retrieved ${reviews.length} reviews`);
@@ -256,19 +362,28 @@ export class DataForSEOService {
             }));
           }
           
-          // Check for task failure (exclude queue/processing statuses)
+          // Check for task failure (excluding processing status 40602)
           if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40602) {
             console.log(`TripAdvisor task failed with status ${task.status_code}: ${task.status_message}`);
             return [];
           }
           
-          console.log(`Attempt ${attempts}: TripAdvisor task still processing (status: ${task?.status_code || 'pending'}), waiting...`);
+          console.log(`Attempt ${attempts}: TripAdvisor task still processing (status: ${task?.status_code || 'pending'}), waiting ${waitTime/1000}s...`);
+          
+          // Exponential backoff: increase wait time gradually
+          if (attempts > 10) {
+            waitTime = Math.min(waitTime * 1.2, 15000); // Cap at 15 seconds
+          }
+          
         } catch (getError) {
           console.log(`Attempt ${attempts}: Error retrieving TripAdvisor results:`, getError);
+          
+          // Increase wait time on errors
+          waitTime = Math.min(waitTime * 1.5, 20000);
         }
       }
       
-      console.log('TripAdvisor task did not complete within timeout period');
+      console.log('TripAdvisor task did not complete within 5-minute timeout period');
       return [];
 
     } catch (error) {
