@@ -992,6 +992,146 @@ export class DataForSEOService {
   }
 
   /**
+   * Comprehensive TripAdvisor review sync using DataForSEO's recommended month-based filtering
+   * TripAdvisor has superior filtering compared to Google - uses month partitioning for clean batching
+   */
+  async getTripAdvisorReviewsComprehensive(
+    businessId: string, 
+    businessName: string, 
+    tripAdvisorUrl?: string,
+    location: string = 'United States',
+    totalDesired: number = 500
+  ): Promise<InsertExternalReview[]> {
+    try {
+      console.log(`🎆 TRIPADVISOR MONTH-BASED SETUP: Using DataForSEO's recommended month filtering approach`);
+      
+      // Step 1: Extract url_path from TripAdvisor URL (more accurate than keyword)
+      let urlPath: string | undefined;
+      if (tripAdvisorUrl) {
+        urlPath = this.extractTripAdvisorUrlPath(tripAdvisorUrl);
+        if (urlPath) {
+          console.log(`📍 Extracted TripAdvisor url_path: ${urlPath}`);
+        }
+      }
+      
+      // Step 2: Create month-based tasks (DataForSEO's recommended approach)
+      const months = [
+        'january', 'february', 'march', 'april', 'may', 'june',
+        'july', 'august', 'september', 'october', 'november', 'december'
+      ];
+      
+      // TripAdvisor month filtering doesn't support year parameters - each month covers ALL years
+      // Use 12 month partitions with high depth to capture comprehensive historical data
+      console.log(`📅 TRIPADVISOR COMPREHENSIVE STRATEGY: Using 12 month partitions with high depth for complete coverage`);
+      console.log(`📅 MONTH-BASED FILTERING: Each month captures ALL historical reviews for that month across all years`);
+      
+      // Step 3: Create webhook setup
+      const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
+      const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
+      const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
+      
+      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
+        throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook-based sync in production');
+      }
+      
+      const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
+      const tasks: any[] = [];
+      
+      // Step 4: Create deterministic month-based tasks with adaptive depth
+      const urlSlug = urlPath ? urlPath.replace(/[^a-zA-Z0-9]/g, '_') : businessName.replace(/[^a-zA-Z0-9]/g, '_');
+      
+      // Calculate high depth per month since each month covers ALL years of that month
+      const depthPerMonth = Math.max(Math.ceil(totalDesired / 12), 300); // Distribute across 12 months, min 300 per month
+      const cappedDepth = Math.min(depthPerMonth, 1000); // Cap at 1000 to avoid excessive costs
+      
+      console.log(`📊 HIGH-DEPTH STRATEGY: Using depth ${cappedDepth} per month (${depthPerMonth} calculated) for comprehensive coverage`);
+      
+      // Create 12 comprehensive month tasks - each month gets ALL historical reviews for that month
+      for (let i = 0; i < months.length; i++) {
+        const month = months[i];
+        const tag = `ta:${urlSlug}:month:${month}:${businessId}`;
+        
+        const taskData: any = {
+          language_name: 'English',
+          months: [month], // Each month captures ALL years of that month
+          depth: cappedDepth, // High depth for comprehensive historical coverage
+          sort_by: 'newest',
+          tag: tag,
+          postback_url: postbackUrl
+        };
+        
+        // Use url_path if available (more accurate), otherwise fallback to keyword
+        if (urlPath) {
+          taskData.url_path = urlPath;
+        } else {
+          taskData.keyword = businessName;
+          taskData.location_name = location;
+        }
+        
+        tasks.push(taskData);
+        console.log(`📅 Month Task ${i + 1}: ${month} (depth: ${cappedDepth} for all-years coverage)`);
+      }
+      
+      // Submit all 12 month tasks in a single request
+      console.log(`🚀 SUBMITTING 12 COMPREHENSIVE MONTH TASKS: Each month covers all historical years`);
+      
+      const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', tasks);
+      
+      if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
+        throw new Error('Failed to create DataForSEO TripAdvisor month-based tasks');
+      }
+      
+      const submittedTasks = taskResponse.tasks;
+      console.log(`✅ TRIPADVISOR MONTH TASKS SUBMITTED: ${submittedTasks.length} tasks created`);
+      
+      for (const task of submittedTasks) {
+        console.log(`📋 TripAdvisor Month Task ${submittedTasks.indexOf(task) + 1}: ${task.id} (status: ${task.status_code})`);
+      }
+      
+      console.log(`🎉 TRIPADVISOR COMPREHENSIVE SETUP COMPLETE: ${submittedTasks.length} month-based tasks for ${businessName}`);
+      console.log(`📨 TripAdvisor results will be delivered to webhook (secret masked for security)`);
+      console.log(`⏱️ Expected delivery time: 5-15 minutes for comprehensive 12-month coverage`);
+      console.log(`📊 Each month partition captures ALL historical reviews for that month across all years`);
+      
+      // Return empty array - reviews will be delivered via webhook
+      return [];
+      
+    } catch (error) {
+      console.error('💥 Error in TripAdvisor month-based comprehensive setup:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Extract url_path from TripAdvisor URL for precise targeting
+   * Example: https://www.tripadvisor.com/Hotel_Review-g123-d456-Reviews-Hotel_Name.html
+   * Returns: Hotel_Review-g123-d456-Reviews-Hotel_Name.html
+   */
+  private extractTripAdvisorUrlPath(url: string): string | undefined {
+    try {
+      // Remove domain and protocol, keep just the path
+      const urlObject = new URL(url);
+      let path = urlObject.pathname;
+      
+      // Remove leading slash
+      if (path.startsWith('/')) {
+        path = path.substring(1);
+      }
+      
+      // Validate it looks like a TripAdvisor path
+      if (path.includes('Review') && (path.includes('-g') || path.includes('-d'))) {
+        return path;
+      }
+      
+      console.log(`⚠️ Could not extract valid TripAdvisor url_path from: ${url}`);
+      return undefined;
+    } catch (error) {
+      console.log(`⚠️ Error parsing TripAdvisor URL: ${url}`, error);
+      return undefined;
+    }
+  }
+
+  /**
    * Get Google reviews using single-task deep crawl approach (depth=300)
    * Addresses pagination issue where DataForSEO returns same newest reviews per page
    */

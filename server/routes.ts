@@ -817,8 +817,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
             300 // Target all reviews for new account setup
           );
         } else if (source === 'tripadvisor') {
-          console.log('Starting TripAdvisor sync');
-          newReviews = await dataForSEOService.getTripAdvisorReviews(req.params.businessId, business.name);
+          console.log('Starting TripAdvisor comprehensive sync');
+          // COMPREHENSIVE SETUP: Get ALL existing TripAdvisor reviews for account setup
+          console.log('TRIPADVISOR COMPREHENSIVE SYNC: Getting all existing reviews for account setup');
+          newReviews = await dataForSEOService.getTripAdvisorReviewsComprehensive(
+            req.params.businessId, 
+            business.name, 
+            business.tripadvisorReviewUrl || undefined,
+            'United States',
+            500 // Target all reviews for new account setup
+          );
         }
         let importedCount = 0;
 
@@ -1825,9 +1833,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         console.log(`🔄 Processing task ${taskId} (tag: ${taskTag})`);
         
-        // Extract business ID from tag (format: business:{businessId}:chunk:{n})
-        const tagMatch = taskTag.match(/business:([^:]+):/);
-        const businessId = tagMatch ? tagMatch[1] : null;
+        // Extract business ID and source from tag 
+        // Google format: business:{businessId}:chunk:{n}
+        // TripAdvisor format: ta:{urlSlug}:month:{month}:{businessId}
+        let businessId: string | null = null;
+        let reviewSource: 'google' | 'tripadvisor' = 'google';
+        
+        if (taskTag.startsWith('ta:')) {
+          // TripAdvisor month-based tag
+          const taMatch = taskTag.match(/ta:[^:]+:month:[^:]+:([^:]+)$/);
+          businessId = taMatch ? taMatch[1] : null;
+          reviewSource = 'tripadvisor';
+        } else {
+          // Google chunk-based tag  
+          const googleMatch = taskTag.match(/business:([^:]+):/);
+          businessId = googleMatch ? googleMatch[1] : null;
+          reviewSource = 'google';
+        }
         
         if (!businessId) {
           console.log(`⚠️ Could not extract business ID from tag: ${taskTag}`);
@@ -1850,16 +1872,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
             // Convert DataForSEO format to our InsertExternalReview format
             const review = {
               businessId: businessId,
-              source: 'google' as const,
+              source: reviewSource,
               sourceReviewId: item.review_id,
               reviewerName: item.profile_name || item.reviewer_name || 'Anonymous',
               reviewerAvatar: item.profile_image || item.reviewer_image || null,
               rating: item.rating?.value || item.rating || 3,
               reviewText: item.review_text || '',
-              reviewDate: item.timestamp ? new Date(item.timestamp) : new Date(),
+              reviewDate: item.timestamp ? new Date(item.timestamp) : (item.review_datetime ? new Date(item.review_datetime) : new Date()),
               metadata: JSON.stringify({
                 images: item.images || [],
                 helpful_count: item.helpful_count || 0,
+                visit_type: item.visit_type || null, // TripAdvisor specific
                 original_item: item
               })
             };
@@ -1876,15 +1899,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
             totalReviewsProcessed += savedReviews.length;
             console.log(`✅ Saved ${savedReviews.length} reviews (deduplicated)`);
             
-            // Update business review count
+            // Update business review count based on source
             const business = await storage.getBusiness(businessId);
             if (business) {
               const currentCount = await storage.getExternalReviewsCount(businessId);
-              await storage.updateBusiness(businessId, {
-                googleReviewCount: currentCount,
-                lastGoogleSyncCount: currentCount,
+              const updateData: any = {
                 lastSyncDate: new Date()
-              });
+              };
+              
+              if (reviewSource === 'google') {
+                updateData.googleReviewCount = currentCount;
+                updateData.lastGoogleSyncCount = currentCount;
+              } else if (reviewSource === 'tripadvisor') {
+                updateData.tripadvisorReviewCount = currentCount; 
+                updateData.lastTripAdvisorSyncCount = currentCount;
+              }
+              
+              await storage.updateBusiness(businessId, updateData);
             }
             
             // Find and update sync job to completed status
@@ -1893,7 +1924,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               const pendingSyncJob = syncJobs.find(job => 
                 job.businessId === businessId && 
                 job.status === 'processing' && 
-                job.source === 'google'
+                job.source === reviewSource
               );
               
               if (pendingSyncJob) {

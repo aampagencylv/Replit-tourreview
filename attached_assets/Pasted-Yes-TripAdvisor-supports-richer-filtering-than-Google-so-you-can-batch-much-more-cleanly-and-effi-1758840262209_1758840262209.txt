@@ -1,0 +1,167 @@
+Yes — TripAdvisor supports richer filtering than Google, so you can batch much more cleanly and efficiently. Below I’ll summarize the key differences, recommended batching strategies, practical tips (rate limits, cost control, dedupe), and a compact Python example that creates month-based batches and handles depth checks. I used these docs for reference:
+- TripAdvisor Reviews POST: https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post/?bash
+- TripAdvisor Reviews GET: https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/?bash
+- Release notes (review_highlights, rating_distribution): https://dataforseo.com/update/reviews-apis-review-highlights
+
+Why TripAdvisor batching can be easier than Google
+- TripAdvisor has built-in filters you can use to partition the dataset without overlap: months, ratings, visit_type, search_reviews_keyword.
+- You can (and should) use url_path for precise entity targeting.
+- Because you can slice by month or rating, you avoid costly overlaps and make work resumable and auditable.
+
+Recommended batching strategies
+1. Primary (preferred): month-by-month partitions
+   - Use months = ["january", "february", ...] to request reviews for each calendar month separately.
+   - No overlap between month batches → minimal dedupe and predictable cost.
+   - Good for historical backfills and for time-windowed analysis.
+
+2. Secondary: rating buckets or visit_type
+   - Use ratings = ["excellent","very_good","average","poor","terrible"] or visit_type to split high-volume months further.
+   - Useful when a single month contains thousands of reviews.
+
+3. Keyword filtering (search_reviews_keyword)
+   - Use when you only need reviews that mention specific terms (e.g., "wifi", "breakfast").
+   - Efficient to reduce depth and cost when you only need subset analysis.
+
+4. Hybrid approach
+   - Month-first, then split heavy months by rating or search_reviews_keyword if items_count indicates depth overflow.
+
+Practical parameters & constraints (from docs)
+- depth: default 10, max 4490. You are billed per 10 reviews returned (depth:11 billed as 20).
+- url_path is recommended for highest accuracy (you can pass full TripAdvisor URL or url_path only).
+- You can send up to 100 tasks per POST.
+- Rate limits: docs show ~110 calls/min for TripAdvisor POST (be conservative — implement throttling).
+- Use postback_url (returns gzip-compressed payload) or pingback_url to receive results rather than polling.
+- Results stored for 30 days by id (task_get) if you need to pull manually.
+
+Batching lifecycle & resumability
+- Deterministic tags: tag tasks like "ta:{url_path_slug}:month:2023-06" so retries are idempotent and traceable.
+- Track per-batch metadata (task_id, requested_depth, items_count returned, reviews_count for entity).
+- If items_count == requested_depth and reviews_count > items_count, that implies you may have more reviews in that partition — increase depth and re-run for that partition (or split partition further).
+- Deduplicate client-side by review_id (TripAdvisor returns review_id in items).
+
+Cost-control tips
+- Choose depth values close to expected review volume per partition to avoid over-requesting.
+- Prefer multiples of 10 when reasonable (billing granularity).
+- Use filters to reduce returned reviews if you only need certain subsets.
+- For backfills, sample one partition to estimate counts before scheduling many tasks.
+
+Suggested high-level flow
+1. For each url_path:
+   a. Query estimated reviews_count (initial small task or check TripAdvisor page metadata).
+   b. Create monthly tasks for full historical coverage.
+   c. For any month where items_count == depth (i.e., likely truncated), either re-run with a larger depth or split by rating bucket.
+2. For ongoing incremental updates:
+   - Run small tasks without months (depth=10–100) on cron using sort_by=most_recent (or default) and store only new review_ids.
+
+Sample Python code (creates month-level tasks, batches up to 100 tasks per POST, uses postback_url, checks returned items_count to detect truncation).
+```python
+# python
+import os, json, time, math, requests, base64
+from datetime import datetime
+
+# Config
+LOGIN = os.environ.get("DFP_LOGIN", "your_login")
+PASSWORD = os.environ.get("DFP_PASSWORD", "your_password")
+CRED = base64.b64encode(f"{LOGIN}:{PASSWORD}".encode()).decode()
+HEADERS = {
+    "Authorization": f"Basic {CRED}",
+    "Content-Type": "application/json"
+}
+POST_URL = "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post"
+POSTBACK_URL = "https://your-server.com/postback?id=$id&tag=$tag"
+
+# Utility: slugify a url_path for tag
+def slugify(s):
+    return s.replace("/", "_").replace(" ", "_")
+
+def chunk_months(month_list, max_per_post=100):
+    for i in range(0, len(month_list), max_per_post):
+        yield month_list[i:i + max_per_post]
+
+def create_monthly_tasks(url_path, location_code=None, months=None, depth=200, postback=True):
+    """
+    Create tasks per month for a given TripAdvisor url_path.
+    months: list of month names like ["january","february",...]
+    depth: initial depth per month task
+    """
+    if months is None:
+        months = ["january","february","march","april","may","june","july","august","september","october","november","december"]
+
+    tasks = []
+    base_tag = slugify(url_path)
+    for m in months:
+        tag = f"ta:{base_tag}:month:{m}"
+        task = {
+            "url_path": url_path,
+            "months": [m],
+            "depth": depth,
+            "tag": tag
+        }
+        if location_code:
+            task["location_code"] = location_code
+        if postback:
+            task["postback_url"] = POSTBACK_URL
+        tasks.append(task)
+
+    # Send in batches of up to 100 tasks per POST
+    responses = []
+    for batch in chunk_months(tasks, max_per_post=100):
+        resp = requests.post(POST_URL, headers=HEADERS, data=json.dumps(batch))
+        resp.raise_for_status()
+        j = resp.json()
+        # j contains tasks array with created task IDs
+        responses.extend(j.get("tasks", []))
+        # Respect conservative throttle for TripAdvisor (docs ~110/min)
+        time.sleep(60 / 30)  # e.g., 30 calls/min => 2s pause between posts; adapt as needed
+    return responses
+
+# Example usage
+if __name__ == "__main__":
+    url_path = "Hotel_Review-g60763-d23462501-Reviews-Margaritaville_Times_Square-New_York_City_New_York.html"
+    # Optional: location_code = 1003854
+    resp_tasks = create_monthly_tasks(url_path, location_code=1003854, months=["january","february","march"], depth=200)
+    print("Created tasks:")
+    for t in resp_tasks:
+        print(t["id"], t["data"].get("tag"))
+
+# Postback handling note:
+# - When your /postback receives the gzip-compressed payload, inspect each task->result[]:
+#   result[0].items_count tells you how many items returned in that batch.
+# - If items_count == depth and you know this month has more reviews, re-schedule that month with larger depth or split by rating.
+```
+
+Postback & truncation handling
+- In your postback receiver, inspect each result entry:
+  - result[].items_count — number of reviews returned in this task result.
+  - result[].reviews_count — total reviews for the whole entity (useful to decide further work).
+- If items_count equals the depth you requested, treat the partition as possibly truncated:
+  - Option A: re-submit same partition with larger depth (costly if many overlaps).
+  - Option B: split partition further (e.g., within that month split by ratings or run multiple rating buckets).
+  - Option C: use search_reviews_keyword or visit_type to further narrow and avoid overlap.
+
+Deduplication
+- TripAdvisor returns review_id — store reviews keyed by review_id to dedupe.
+- Keep task_id and tag in review metadata for lineage and reprocessing.
+
+Scaling and reliability
+- Use deterministic tags so repeated scheduling won’t create ambiguous duplicated tasks.
+- Store raw responses for replay/debugging.
+- Replace SQLite with Postgres (or other relational DB) for production.
+- Use a queue (Redis/SQS) for worker tasks and implement token-bucket rate-limiter for robust throttle behavior.
+
+When to use TripAdvisor filters
+- Use months when you need chronological completeness.
+- Use ratings when certain rating buckets are extremely heavy.
+- Use search_reviews_keyword when you only need reviews mentioning specific features (saves cost).
+
+Sandbox testing
+- Use the sandbox GET endpoint to test response structure:
+  - Sandbox: https://sandbox.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/00000000-0000-0000-0000-000000000000
+
+If you want, I can:
+- Draft a complete scheduler + DB schema and postback server code (full repo + Docker) for production.
+- Tune depth/batch sizes for your actual volumes if you share average reviews per business and number of businesses.
+
+For hands-on support or specific pricing/custom solutions, please contact us via the chat box in your DataForSEO dashboard or email info@dataforseo.com. For custom solutions, pricing, or refunds contact anna.chernishenko@dataforseo.com.
+
+Would you like me to produce a full runnable repo (Docker + Postgres + Flask postback + worker) with month-splitting logic and truncation handling tailored to your volumes?
