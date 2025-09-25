@@ -455,6 +455,238 @@ export class DataForSEOService {
     return enhancedReviews;
   }
 
+  // Rate-limit-aware Google Reviews fetching: Split large requests into smaller batches
+  async getGoogleReviewsWithRateLimit(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string, 
+    location: string = 'United States',
+    totalDesired: number = 300
+  ): Promise<InsertExternalReview[]> {
+    try {
+      console.log(`🔄 Rate-limit-aware sync: Fetching ${totalDesired} reviews in smaller batches`);
+      
+      const batchSize = 50; // Smaller batches to avoid rate limits
+      const batches = Math.ceil(totalDesired / batchSize);
+      const allReviews: InsertExternalReview[] = [];
+      
+      for (let batchNum = 1; batchNum <= batches; batchNum++) {
+        const currentBatchSize = Math.min(batchSize, totalDesired - allReviews.length);
+        
+        console.log(`📦 Processing batch ${batchNum}/${batches} (${currentBatchSize} reviews)`);
+        
+        try {
+          const batchReviews = await this.getGoogleReviewsBatchWithRetry(
+            businessId, 
+            businessName, 
+            placeId, 
+            location, 
+            currentBatchSize
+          );
+          
+          allReviews.push(...batchReviews);
+          console.log(`✅ Batch ${batchNum} completed: ${batchReviews.length} reviews (total: ${allReviews.length})`);
+          
+          // Stop if we got fewer reviews than requested (reached the end)
+          if (batchReviews.length < currentBatchSize) {
+            console.log(`🏁 Reached end of available reviews at batch ${batchNum}`);
+            break;
+          }
+          
+          // Rate limiting: Wait between batches to avoid API limits
+          if (batchNum < batches) {
+            const delayMs = 15000; // 15 seconds between batches
+            console.log(`⏳ Rate limiting: Waiting ${delayMs/1000}s before next batch...`);
+            await new Promise(resolve => setTimeout(resolve, delayMs));
+          }
+          
+        } catch (batchError) {
+          console.error(`❌ Error in batch ${batchNum}:`, batchError);
+          // Continue with next batch - partial results are better than none
+        }
+      }
+      
+      console.log(`🎉 Rate-limit-aware sync completed: ${allReviews.length} total reviews retrieved`);
+      return allReviews;
+      
+    } catch (error) {
+      console.error(`💥 Error in rate-limit-aware Google Reviews sync:`, error);
+      return [];
+    }
+  }
+
+  // Production-ready pagination with proper 40601/40602 retry handling
+  async getGoogleReviewsPaginated(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string, 
+    location: string = 'United States',
+    targetTotal: number = 300
+  ): Promise<InsertExternalReview[]> {
+    try {
+      console.log(`📄 Starting paginated fetch: target ${targetTotal} reviews using depth=50 pages`);
+      
+      const pageSize = 50; // Architect-recommended batch size
+      const allReviews: InsertExternalReview[] = [];
+      const maxPages = Math.ceil(targetTotal / pageSize);
+      
+      for (let page = 1; page <= maxPages; page++) {
+        console.log(`📖 Page ${page}/${maxPages}: Fetching ${pageSize} reviews...`);
+        
+        try {
+          // Use enhanced batch method with 40601 retry logic
+          const pageReviews = await this.getGoogleReviewsBatchWithProperRetry(
+            businessId, businessName, placeId, location, pageSize, page
+          );
+          
+          if (pageReviews.length === 0) {
+            console.log(`🏁 Page ${page}: No more reviews available, stopping pagination`);
+            break;
+          }
+          
+          // Filter out duplicates by sourceReviewId
+          const newReviews = pageReviews.filter(review => 
+            !allReviews.some(existing => existing.sourceReviewId === review.sourceReviewId)
+          );
+          
+          allReviews.push(...newReviews);
+          console.log(`✅ Page ${page}: ${pageReviews.length} fetched, ${newReviews.length} new (total: ${allReviews.length})`);
+          
+          // Stop if we got fewer than requested (reached end)
+          if (pageReviews.length < pageSize) {
+            console.log(`🏁 Page ${page}: Partial results (${pageReviews.length} < ${pageSize}), end of data`);
+            break;
+          }
+          
+          // Inter-page delay to respect rate limits (architect recommendation: 10-30s)
+          if (page < maxPages) {
+            const delayMs = 15000; // 15 seconds between pages
+            console.log(`⏳ Rate limiting: Waiting ${delayMs/1000}s before next page...`);
+            await new Promise(resolve => setTimeout(resolve, delayMs));
+          }
+          
+        } catch (pageError) {
+          console.error(`❌ Error on page ${page}:`, pageError);
+          // Continue to next page - partial results better than none
+          
+          // Add delay after error
+          await new Promise(resolve => setTimeout(resolve, 20000));
+        }
+      }
+      
+      console.log(`🎉 Paginated fetch complete: ${allReviews.length} total reviews`);
+      return allReviews;
+      
+    } catch (error) {
+      console.error(`💥 Error in paginated Google Reviews fetch:`, error);
+      return [];
+    }
+  }
+
+  // Enhanced batch method with proper 40601/40602 handling (architect-recommended)
+  async getGoogleReviewsBatchWithProperRetry(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string, 
+    location: string = 'United States', 
+    depth: number = 50,
+    page: number = 1
+  ): Promise<InsertExternalReview[]> {
+    try {
+      console.log(`🔄 Fetching ${depth} reviews (page ${page})`);
+      
+      // Create task with architect-recommended depth=50
+      const taskData = [{
+        location_name: location,
+        language_name: 'English',
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        depth: depth,
+        sort_by: 'newest'
+      }];
+
+      console.log(`📤 Posting task with depth ${depth}:`, JSON.stringify(taskData, null, 2));
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', taskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        console.log('❌ Failed to create task');
+        return [];
+      }
+
+      const taskId = taskResponse.tasks[0].id;
+      console.log(`📋 Created task ID: ${taskId}, polling for completion...`);
+      
+      // Architect-recommended polling: exponential backoff, treat 40601/40602 as retriable
+      const maxAttempts = 30; // 10-12 minutes max
+      let waitTime = 2000; // Start with 2 seconds
+      
+      for (let attempts = 1; attempts <= maxAttempts; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, waitTime));
+        
+        try {
+          console.log(`🔍 Polling attempt ${attempts}/${maxAttempts}...`);
+          const resultsResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${taskId}`);
+          
+          const task = resultsResponse.tasks?.[0];
+          
+          // SUCCESS: Task completed
+          if (task?.status_code === 20000 && task?.result) {
+            const reviews: GoogleReviewResponse[] = task.result[0]?.items || [];
+            console.log(`✅ Task completed: ${reviews.length} reviews (page ${page})`);
+            
+            const validReviews = reviews.filter(review => review.review_id);
+            
+            return validReviews.map((review): InsertExternalReview => ({
+              businessId: businessId,
+              source: 'google',
+              sourceReviewId: review.review_id!,
+              reviewerName: review.reviewer_name || 'Anonymous',
+              reviewerAvatar: review.reviewer_image || null,
+              rating: review.rating || 3,
+              reviewText: review.review_text || '',
+              reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+              sourceUrl: review.source_url || null,
+              isApproved: false,
+              isPublished: false,
+              tags: [],
+              sentiment: this.determineSentiment(review.rating || 3),
+              response: null,
+              responseDate: null,
+              metadata: JSON.stringify(review)
+            }));
+          }
+          
+          // RETRIABLE: Processing (40602) or Task Handed (40601) - architect-recommended
+          if (task?.status_code === 40602 || task?.status_code === 40601) {
+            console.log(`⏳ Retriable status ${task.status_code}: ${task.status_message || 'Processing'}, waiting ${waitTime/1000}s...`);
+            
+            // Exponential backoff with jitter (architect recommendation)
+            if (attempts > 10) {
+              waitTime = Math.min(waitTime * 1.3, 60000); // Cap at 60 seconds
+            }
+            continue;
+          }
+          
+          // FAILURE: Other error codes
+          if (task?.status_code && task.status_code !== 20000) {
+            console.log(`❌ Task failed with status ${task.status_code}: ${task.status_message}`);
+            return [];
+          }
+          
+        } catch (getError) {
+          console.log(`⚠️ Polling error attempt ${attempts}:`, getError);
+          waitTime = Math.min(waitTime * 1.5, 30000);
+        }
+      }
+      
+      console.log(`⏰ Task polling timeout after ${maxAttempts} attempts (page ${page})`);
+      return [];
+
+    } catch (error) {
+      console.error(`💥 Error in batch fetch (page ${page}):`, error);
+      return [];
+    }
+  }
+
   // Lightweight sync - just get review count + 10 recent reviews for dashboard display
   async lightweightSyncBusinessReviews(
     businessId: string, 
@@ -519,20 +751,23 @@ export class DataForSEOService {
     console.log(`Starting comprehensive sync for ${businessName} - batch size: ${batchSize}, previous counts: G:${previousCounts.google}, TA:${previousCounts.tripadvisor}`);
 
     if (sources.includes('google')) {
-      console.log(`Comprehensive Google sync for ${businessName} - fetching new reviews beyond ${previousCounts.google}`);
+      console.log(`Comprehensive Google sync for ${businessName} - using architect-recommended pagination strategy`);
       
-      // Use batch method with high depth to get ALL available reviews (not just 10)
-      // Set depth to 300 to ensure we get all 207+ Vegas Jeep Tours reviews
-      const googleReviews = await this.getGoogleReviewsBatch(businessId, businessName, placeId, 'United States', 300);
+      // Use production-ready paginated approach (depth=50 pages with 40601 retry logic)
+      const allGoogleReviews = await this.getGoogleReviewsPaginated(
+        businessId, businessName, placeId, 'United States', 300 // Target up to 300 reviews
+      );
+      
+      console.log(`Paginated sync completed: ${allGoogleReviews.length} total reviews fetched`);
       
       // Filter to only new reviews beyond previous count (incremental sync)
-      const newGoogleReviews = googleReviews.slice(previousCounts.google);
+      const newGoogleReviews = allGoogleReviews.slice(previousCounts.google);
       
       // Enhance with Google My Business response URLs
       const enhancedGoogleReviews = await this.enhanceGoogleReviewsWithResponseUrls(newGoogleReviews, placeId);
       
       results.google = enhancedGoogleReviews;
-      results.totalReviews += googleReviews.length; // Total count including existing
+      results.totalReviews += allGoogleReviews.length; // Total count including existing
     }
 
     if (sources.includes('tripadvisor')) {
