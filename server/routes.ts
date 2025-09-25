@@ -53,6 +53,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.use('/uploads', express.static('uploads'));
 
   // Business routes
+  // Get all businesses
+  app.get('/api/businesses', async (req, res) => {
+    try {
+      const businesses = await storage.getAllBusinesses();
+      res.json(businesses);
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   app.post('/api/businesses', async (req, res) => {
     try {
       const businessData = insertBusinessSchema.parse(req.body);
