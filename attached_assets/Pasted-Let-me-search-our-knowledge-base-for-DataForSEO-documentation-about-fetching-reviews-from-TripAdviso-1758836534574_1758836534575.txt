@@ -1,0 +1,122 @@
+Let me search our knowledge base for DataForSEO documentation about fetching reviews from TripAdvisor and Google, pagination/depth, and related API endpoints. I'll look for pages covering review fetching, pagination, and best practices. I'll search for these phrases: review fetching, TripAdvisor reviews, Google reviews, reviews API, reviews depth, reviews pagination, reviews extraction. I'll return the most relevant docs and then fetch the specific pages.
+
+>Searching relevant content...
+
+Let me fetch the most relevant documentation pages for Google and TripAdvisor review fetching. I'll retrieve these URLs:
+- https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+- https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+- https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- https://dataforseo.com/update/reviews-apis-review-highlights
+
+I'll pull the full content from those pages now.
+
+>Reading from database...
+
+
+
+>Reading from database...
+
+Let me search our knowledge base for the Reviews API docs and guidance about depth/pagination so I can point you to the exact endpoints and examples.
+
+I found the official docs and release notes — here are the most relevant pages and a short summary of what they say about depth, billing, and best practices:
+
+Primary docs (sources)
+- Google Reviews — task_post (set task): https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+- Google Reviews — task_get (get results): https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+- Google Extended Reviews — task_get: https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- TripAdvisor Reviews — task_post (set task): https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post/?bash
+- TripAdvisor Reviews — task_get (get results): https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/?bash
+- Release note (review_highlights, rating_distribution): https://dataforseo.com/update/reviews-apis-review-highlights
+
+Key points about depth and billing
+- depth parameter:
+  - Default: 10 reviews.
+  - Maximum: 4490.
+  - You will be billed per 10 reviews returned in the items array. Example: if you set depth: 11, you’ll be charged as for 20 reviews.
+  - This applies for both Google and TripAdvisor endpoints.
+- For Google reviews you can specify keyword, place_id, or cid to identify the business precisely.
+- For TripAdvisor it’s recommended to use url_path for the most accurate targeting (you can pass the full Tripadvisor URL or the url_path).
+- Sandbox endpoints are available for both Google and TripAdvisor; use them for testing (dummy data, no charges).
+- You can retrieve results for a task id for up to 30 days after creation (GET task_get/$id).
+- To handle large volumes, use postback_url or pingback_url to receive results automatically rather than constant polling.
+- New fields available: review_highlights (feature + assessment) and rating_distribution (TripAdvisor), plus review_id and images for Google (see the release note).
+
+Quick examples
+
+- Create a Google Reviews task (cURL)
+```bash
+curl --location --request POST "https://api.dataforseo.com/v3/business_data/google/reviews/task_post" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "location_name":"London,England,United Kingdom",
+      "language_name":"English",
+      "keyword":"hedonism wines",
+      "depth":50,
+      "sort_by":"highest_rating",
+      "postback_url":"https://your-server.com/postback?id=$id&tag=$tag",
+      "tag":"my_google_reviews_task"
+    }
+  ]'
+```
+- Retrieve Google Reviews results by task id (cURL)
+```bash
+curl --location --request GET "https://api.dataforseo.com/v3/business_data/google/reviews/task_get/${id}" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json"
+```
+
+- Create a TripAdvisor Reviews task (cURL)
+```bash
+curl --location --request POST "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "url_path":"Hotel_Review-g60763-d23462501-Reviews-Margaritaville_Times_Square-New_York_City_New_York.html",
+      "location_code":1003854,
+      "depth":100,
+      "postback_url":"https://your-server.com/postback?id=$id&tag=$tag",
+      "tag":"my_tripadvisor_task"
+    }
+  ]'
+```
+- Retrieve TripAdvisor results by task id
+```bash
+curl --location --request GET "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/${id}" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json"
+```
+
+Practical tips for depth-related issues
+- Cost control: request only the depth you need. Because billing is per 10 reviews, rounding up can increase cost if you request slightly over a multiple of 10.
+- If “depth” is causing performance or cost problems for very large review sets:
+  - Consider batching: create several tasks with smaller depths for different time windows or filters, then merge results client-side.
+  - For TripAdvisor you can use filters (ratings, visit_type, months, search_reviews_keyword) to narrow down returned reviews and reduce depth/cost.
+  - For Google, use place_id or cid for precise targeting (less noise) and consider the extended_reviews endpoint if you need richer metadata in one request.
+- Use postback_url/pingback_url to get results delivered once ready (recommended for large-depth tasks).
+- Use the sandbox endpoints to test depth behavior without charges:
+  - Google sandbox: https://sandbox.dataforseo.com/v3/business_data/google/reviews/task_get/00000000-0000-0000-0000-000000000000
+  - TripAdvisor sandbox: https://sandbox.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/00000000-0000-0000-0000-000000000000
+
+If you’d like, I can:
+- Help you design a batching strategy to fetch very large numbers of reviews efficiently (e.g., split by date ranges or filters).
+- Produce sample code in Python/Node/PHP to create tasks and process postbacks.
+- Estimate cost implications for a given number of reviews (note: for pricing/custom quotes use anna.chernishenko@dataforseo.com).
+
+Documentation links again
+- Google Reviews (POST): https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+- Google Reviews (GET): https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+- Google Extended Reviews (GET): https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- TripAdvisor Reviews (POST): https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post/?bash
+- TripAdvisor Reviews (GET): https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/?bash
+- Release note (review_highlights, rating_distribution): https://dataforseo.com/update/reviews-apis-review-highlights
+
+Need help next?
+If you’d like, tell me:
+- Which platform first (Google or TripAdvisor),
+- Example business (keyword/place_id/url_path) and desired total depth,
+- Whether you prefer push (postback) or pull (polling) retrieval,
+
+and I’ll draft a recommended approach and sample code. Also feel free to contact support via the chat box in your DataForSEO dashboard or reach out to us by email at info@dataforseo.com. For custom solutions, pricing details, or refunds contact anna.chernishenko@dataforseo.com.
