@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
 import Dashboard from "@/pages/dashboard";
+import CollectPage from "@/pages/collect";
 import { TestimonialFormVideoAsk } from "@/pages/testimonial-form-videoask";
 import ContactsPage from "@/pages/contacts";
 import SettingsPage from "@/pages/settings";
@@ -33,6 +34,7 @@ function Router() {
   return (
     <Switch>
       <Route path="/" component={() => <Dashboard businessId={selectedBusinessId} />} />
+      <Route path="/collect" component={() => <CollectPage businessId={selectedBusinessId} />} />
       <Route path="/contacts" component={() => <ContactsPage businessId={selectedBusinessId} />} />
       <Route path="/reviews" component={() => <ReviewsPage businessId={selectedBusinessId} />} />
       <Route path="/reviews/:businessId" component={({ params }) => <ReviewsPage businessId={params.businessId} />} />
