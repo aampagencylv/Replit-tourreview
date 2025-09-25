@@ -35,7 +35,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     queryKey: ['/api/businesses', businessId],
   });
 
-  const { data: reviews = [], isLoading } = useQuery<ExternalReview[]>({
+  const reviewsQuery = useQuery<{reviews: ExternalReview[], totalCount: number, hasMore: boolean}>({
     queryKey: ['/api/businesses', businessId, 'external-reviews'],
   });
 
@@ -88,9 +88,13 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     });
   };
 
+  const reviewsData = reviewsQuery.data || { reviews: [], totalCount: 0, hasMore: false };
+  const reviews = reviewsData.reviews || [];
+  const isLoading = reviewsQuery.isLoading;
+
   // Filtering and sorting logic
   const filteredAndSortedReviews = reviews
-    .filter(review => {
+    .filter((review: ExternalReview) => {
       const matchesSearch = review.reviewerName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                            review.reviewText.toLowerCase().includes(searchTerm.toLowerCase());
       const matchesSource = selectedSource === 'all' || review.source === selectedSource;
@@ -98,7 +102,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
       
       return matchesSearch && matchesSource && matchesRating;
     })
-    .sort((a, b) => {
+    .sort((a: ExternalReview, b: ExternalReview) => {
       switch (sortBy) {
         case 'date-desc':
           return new Date(b.reviewDate).getTime() - new Date(a.reviewDate).getTime();

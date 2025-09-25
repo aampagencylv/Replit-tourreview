@@ -695,6 +695,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.post('/api/businesses/:businessId/external-reviews', async (req, res) => {
+    try {
+      const reviewData = insertExternalReviewSchema.parse({
+        ...req.body,
+        businessId: req.params.businessId
+      });
+      
+      const review = await storage.createExternalReview(reviewData);
+      res.json(review);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  });
+
   // Lightweight sync - Quick dashboard update with count + 10 recent reviews
   app.post('/api/businesses/:businessId/sync-reviews/lightweight', async (req, res) => {
     try {

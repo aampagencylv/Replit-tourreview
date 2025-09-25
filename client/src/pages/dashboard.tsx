@@ -41,9 +41,12 @@ export default function Dashboard({ businessId }: DashboardProps) {
   });
 
   // Fetch external reviews for recent reviews section
-  const { data: externalReviews = [] } = useQuery<ExternalReview[]>({
+  const { data: externalReviewsData } = useQuery<{reviews: ExternalReview[], totalCount: number}>({
     queryKey: ['/api/businesses', businessId, 'external-reviews'],
+    enabled: !!businessId
   });
+  
+  const externalReviews = externalReviewsData?.reviews || [];
 
   // Calculate stats
   const totalTestimonials = testimonials.length;

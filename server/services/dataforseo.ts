@@ -85,14 +85,15 @@ export class DataForSEOService {
       if (placeId) {
         console.log(`Using Google Maps Reviews API for place ID: ${placeId}`);
         try {
+          // Use the correct Google My Business Info endpoint with minimal parameters
           const reviewsData = [{
             place_id: placeId,
             language_name: 'English',
-            depth: 100 // Get up to 100 reviews
+            location_name: 'United States'
           }];
 
-          console.log('Calling Maps Reviews API with data:', JSON.stringify(reviewsData, null, 2));
-          const reviewsResult = await this.makeRequest('business_data/google/reviews/live', reviewsData);
+          console.log('Calling Google My Business Info API with data:', JSON.stringify(reviewsData, null, 2));
+          const reviewsResult = await this.makeRequest('business_data/google/my_business_info/live', reviewsData);
           
           console.log('Maps Reviews API response:', JSON.stringify(reviewsResult, null, 2));
           
