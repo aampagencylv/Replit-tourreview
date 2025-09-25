@@ -47,6 +47,11 @@ export default function Dashboard({ businessId }: DashboardProps) {
 
   // Calculate stats
   const totalTestimonials = testimonials.length;
+  
+  // Get recent reviews (latest 10) sorted by date
+  const recentReviews = externalReviews
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 10);
 
   const handlePlayTestimonial = (testimonial: Testimonial) => {
     setSelectedTestimonial(testimonial);
@@ -194,63 +199,105 @@ export default function Dashboard({ businessId }: DashboardProps) {
         {/* Recent Reviews Section */}
         <div className="mb-8">
           <Card>
-            <CardHeader>
-              <CardTitle>Recent Reviews</CardTitle>
-              <p className="text-sm text-muted-foreground">Latest reviews from all platforms</p>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <div>
+                <CardTitle>Recent Reviews</CardTitle>
+                <p className="text-sm text-muted-foreground">Latest reviews from all platforms</p>
+              </div>
+              <Link href={`/reviews/${businessId}`}>
+                <Button variant="outline" size="sm" data-testid="button-view-all-reviews">
+                  View All Reviews
+                </Button>
+              </Link>
             </CardHeader>
             <CardContent>
-              {externalReviews.length === 0 ? (
+              {recentReviews.length === 0 ? (
                 <div className="text-center py-8">
-                  <p className="text-muted-foreground">No reviews yet. Sync reviews to see them here!</p>
+                  <div className="h-12 w-12 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
+                    <Star className="h-6 w-6 text-muted-foreground" />
+                  </div>
+                  <p className="text-muted-foreground">No reviews yet</p>
+                  <p className="text-sm text-muted-foreground">Sync your Google or TripAdvisor reviews to see them here!</p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {externalReviews
-                    .sort((a, b) => new Date(b.reviewDate).getTime() - new Date(a.reviewDate).getTime())
-                    .slice(0, 5)
-                    .map((review) => (
-                      <div key={review.id} className="border border-border rounded-lg p-4 hover:bg-muted/50 transition-colors">
-                        <div className="flex items-start justify-between">
-                          <div className="flex-1">
-                            <div className="flex items-center space-x-3 mb-2">
+                  {recentReviews.map((review) => (
+                    <div key={review.id} className="border border-border rounded-lg p-4 hover:bg-muted/50 transition-colors" data-testid={`card-review-${review.id}`}>
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex items-center space-x-3">
+                          <Avatar className="h-10 w-10">
+                            <AvatarImage src={review.reviewerAvatar || undefined} alt={review.reviewerName} />
+                            <AvatarFallback className="bg-primary/10 text-primary">
+                              {review.reviewerName.charAt(0).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div>
+                            <p className="font-medium text-sm" data-testid={`text-reviewer-name-${review.id}`}>
+                              {review.reviewerName}
+                            </p>
+                            <div className="flex items-center space-x-2">
                               <div className="flex items-center">
                                 {[...Array(5)].map((_, i) => (
                                   <Star
                                     key={i}
-                                    className={`h-4 w-4 ${
-                                      i < Math.round(review.rating) ? 'text-yellow-400 fill-current' : 'text-muted-foreground'
+                                    className={`h-3.5 w-3.5 ${
+                                      i < Math.round(review.rating) 
+                                        ? 'text-yellow-400 fill-current' 
+                                        : 'text-gray-200'
                                     }`}
                                   />
                                 ))}
+                                <span className="ml-2 text-sm font-medium" data-testid={`text-rating-${review.id}`}>
+                                  {review.rating}
+                                </span>
                               </div>
-                              <Badge variant="outline" className="text-xs">
-                                {review.source === 'google' ? 'Google' : review.source === 'tripadvisor' ? 'TripAdvisor' : review.source}
+                              <Badge 
+                                variant="outline" 
+                                className={`text-xs ${
+                                  review.source === 'google' 
+                                    ? 'border-red-200 text-red-700 bg-red-50' 
+                                    : 'border-green-200 text-green-700 bg-green-50'
+                                }`}
+                                data-testid={`badge-source-${review.id}`}
+                              >
+                                {review.source === 'google' ? 'Google' : 'TripAdvisor'}
                               </Badge>
-                              <span className="text-xs text-muted-foreground">
-                                {new Date(review.reviewDate).toLocaleDateString()}
-                              </span>
-                            </div>
-                            <h4 className="font-medium text-foreground mb-1">{review.reviewerName}</h4>
-                            <p className="text-sm text-muted-foreground line-clamp-2">{review.reviewText}</p>
-                            <div className="flex items-center space-x-2 mt-2">
-                              <Badge variant={review.isApproved ? "default" : "secondary"}>
-                                {review.isApproved ? "Approved" : "Pending"}
-                              </Badge>
-                              {review.isPublished && (
-                                <Badge variant="outline">Published</Badge>
-                              )}
                             </div>
                           </div>
                         </div>
+                        <p className="text-xs text-muted-foreground" data-testid={`text-date-${review.id}`}>
+                          {new Date(review.reviewDate).toLocaleDateString()}
+                        </p>
                       </div>
-                    ))}
-                </div>
-              )}
-              {externalReviews.length > 5 && (
-                <div className="mt-4 text-center">
-                  <Button variant="outline" asChild>
-                    <Link href="/reviews" data-testid="button-view-all-reviews">View All Reviews</Link>
-                  </Button>
+                      
+                      <div className="space-y-3">
+                        <p className="text-sm text-foreground leading-relaxed" data-testid={`text-review-content-${review.id}`}>
+                          {review.reviewText}
+                        </p>
+                        
+                        {review.response && (
+                          <div className="bg-muted/50 border-l-4 border-primary pl-4 py-3 rounded-r-md" data-testid={`card-response-${review.id}`}>
+                            <div className="flex items-center space-x-2 mb-2">
+                              <div className="h-6 w-6 rounded-full bg-primary flex items-center justify-center">
+                                <span className="text-xs font-medium text-primary-foreground">
+                                  {business?.name?.charAt(0)?.toUpperCase() || 'B'}
+                                </span>
+                              </div>
+                              <p className="text-xs font-medium text-muted-foreground">Business Response</p>
+                              {review.responseDate && (
+                                <p className="text-xs text-muted-foreground">
+                                  • {new Date(review.responseDate).toLocaleDateString()}
+                                </p>
+                              )}
+                            </div>
+                            <p className="text-sm text-muted-foreground italic leading-relaxed" data-testid={`text-response-content-${review.id}`}>
+                              {review.response}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </CardContent>
@@ -360,11 +407,11 @@ export default function Dashboard({ businessId }: DashboardProps) {
                       <div key={testimonial.id} className="flex items-start space-x-3">
                         <Avatar className="h-10 w-10">
                           <AvatarFallback>
-                            {testimonial.customerName.split(' ').map(n => n[0]).join('')}
+                            {testimonial.customerName ? testimonial.customerName.split(' ').map(n => n[0]).join('') : 'A'}
                           </AvatarFallback>
                         </Avatar>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-foreground">{testimonial.customerName}</p>
+                          <p className="text-sm font-medium text-foreground">{testimonial.customerName || 'Anonymous'}</p>
                           <p className="text-xs text-muted-foreground">
                             {new Date(testimonial.createdAt).toLocaleString()}
                           </p>
