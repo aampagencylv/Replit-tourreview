@@ -679,8 +679,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // External Reviews routes
   app.get('/api/businesses/:businessId/external-reviews', async (req, res) => {
     try {
-      const reviews = await storage.getExternalReviewsByBusiness(req.params.businessId);
-      res.json(reviews);
+      const limit = req.query.limit ? parseInt(req.query.limit as string) : undefined;
+      const offset = req.query.offset ? parseInt(req.query.offset as string) : undefined;
+      
+      const reviews = await storage.getExternalReviewsByBusiness(req.params.businessId, limit, offset);
+      const totalCount = await storage.getExternalReviewsCount(req.params.businessId);
+      
+      res.json({
+        reviews,
+        totalCount,
+        hasMore: offset !== undefined && limit !== undefined ? (offset + limit) < totalCount : false
+      });
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
@@ -777,17 +786,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const newReviews = source === 'google' ? reviewData.google : reviewData.tripadvisor;
         let importedCount = 0;
 
-        // Batch process new reviews (avoiding duplicate imports)
-        console.log(`Processing ${newReviews.length} new ${source} reviews in batches`);
+        // Batch process new reviews using bulk operations (with upsert for duplicates)
+        console.log(`Processing ${newReviews.length} new ${source} reviews using bulk operations`);
         
-        for (const review of newReviews) {
-          try {
-            await storage.createExternalReview(review);
-            importedCount++;
-          } catch (error) {
-            // Log but continue - might be duplicate review
-            console.warn('Review import warning (possible duplicate):', error);
-          }
+        if (newReviews.length > 0) {
+          const processedReviews = await storage.bulkCreateExternalReviews(newReviews);
+          importedCount = processedReviews.length;
+          console.log(`Bulk operation completed: ${importedCount} reviews processed`);
         }
 
         // Update business counts for incremental tracking

@@ -66,11 +66,14 @@ export interface IStorage {
   
   // External Review methods
   getExternalReview(id: string): Promise<ExternalReview | undefined>;
-  getExternalReviewsByBusiness(businessId: string): Promise<ExternalReview[]>;
+  getExternalReviewsByBusiness(businessId: string, limit?: number, offset?: number): Promise<ExternalReview[]>;
   getExternalReviewsBySource(businessId: string, source: string): Promise<ExternalReview[]>;
   createExternalReview(review: InsertExternalReview): Promise<ExternalReview>;
   updateExternalReview(id: string, updates: Partial<ExternalReview>): Promise<ExternalReview | undefined>;
   deleteExternalReview(id: string): Promise<boolean>;
+  bulkCreateExternalReviews(reviews: InsertExternalReview[]): Promise<ExternalReview[]>;
+  getExternalReviewsCount(businessId: string): Promise<number>;
+  getRecentExternalReviews(businessId: string, limit?: number): Promise<ExternalReview[]>;
   
   // Review Widget methods
   getReviewWidget(id: string): Promise<ReviewWidget | undefined>;
@@ -605,10 +608,17 @@ export class MemStorage implements IStorage {
     return this.externalReviews.get(id);
   }
 
-  async getExternalReviewsByBusiness(businessId: string): Promise<ExternalReview[]> {
-    return Array.from(this.externalReviews.values()).filter(
-      (review) => review.businessId === businessId
-    );
+  async getExternalReviewsByBusiness(businessId: string, limit?: number, offset?: number): Promise<ExternalReview[]> {
+    const reviews = Array.from(this.externalReviews.values())
+      .filter((review) => review.businessId === businessId)
+      .sort((a, b) => new Date(b.reviewDate).getTime() - new Date(a.reviewDate).getTime()); // Newest first
+    
+    if (limit !== undefined) {
+      const start = offset || 0;
+      return reviews.slice(start, start + limit);
+    }
+    
+    return reviews;
   }
 
   async getExternalReviewsBySource(businessId: string, source: string): Promise<ExternalReview[]> {
@@ -622,6 +632,7 @@ export class MemStorage implements IStorage {
     const review: ExternalReview = {
       ...insertReview,
       id,
+      reviewerAvatar: insertReview.reviewerAvatar || null,
       tags: insertReview.tags || null,
       lastSyncedAt: new Date(),
       createdAt: new Date(),
@@ -642,6 +653,51 @@ export class MemStorage implements IStorage {
 
   async deleteExternalReview(id: string): Promise<boolean> {
     return this.externalReviews.delete(id);
+  }
+
+  // Bulk operations for efficiency with large datasets
+  async bulkCreateExternalReviews(reviews: InsertExternalReview[]): Promise<ExternalReview[]> {
+    const createdReviews: ExternalReview[] = [];
+    
+    for (const insertReview of reviews) {
+      // Check for existing review by sourceReviewId to avoid duplicates
+      const existingReview = Array.from(this.externalReviews.values()).find(
+        (review) => review.businessId === insertReview.businessId && 
+                   review.sourceReviewId === insertReview.sourceReviewId &&
+                   review.source === insertReview.source
+      );
+      
+      if (existingReview) {
+        // Update existing review with latest data
+        const updatedReview = await this.updateExternalReview(existingReview.id, {
+          ...insertReview,
+          lastSyncedAt: new Date(),
+          updatedAt: new Date()
+        });
+        if (updatedReview) {
+          createdReviews.push(updatedReview);
+        }
+      } else {
+        // Create new review
+        const newReview = await this.createExternalReview(insertReview);
+        createdReviews.push(newReview);
+      }
+    }
+    
+    return createdReviews;
+  }
+
+  async getExternalReviewsCount(businessId: string): Promise<number> {
+    return Array.from(this.externalReviews.values()).filter(
+      (review) => review.businessId === businessId
+    ).length;
+  }
+
+  async getRecentExternalReviews(businessId: string, limit: number = 10): Promise<ExternalReview[]> {
+    return Array.from(this.externalReviews.values())
+      .filter((review) => review.businessId === businessId)
+      .sort((a, b) => new Date(b.reviewDate).getTime() - new Date(a.reviewDate).getTime())
+      .slice(0, limit);
   }
 
   // Review Widget methods
