@@ -1,4 +1,5 @@
 import type { InsertExternalReview } from '@shared/schema';
+import { googlePlacesService } from './google-places';
 
 interface DataForSEOCredentials {
   username: string;
@@ -464,6 +465,72 @@ export class DataForSEOService {
     return enhancedReviews;
   }
 
+  // METADATA DISCOVERY: Get total review count from Google Places or DataForSEO business info
+  private async getBusinessReviewCount(
+    businessName: string,
+    placeId?: string,
+    location: string = 'United States'
+  ): Promise<number | null> {
+    try {
+      // Strategy 1: Try Google Places Details first (free, reliable)
+      if (placeId) {
+        console.log(`🔍 Metadata Discovery: Checking Google Places for review count (Place ID: ${placeId})`);
+        try {
+          const placeDetails = await googlePlacesService.getPlaceDetails(placeId);
+          if (placeDetails?.totalReviews && placeDetails.totalReviews > 0) {
+            console.log(`✅ Google Places: Found ${placeDetails.totalReviews} reviews`);
+            return placeDetails.totalReviews;
+          }
+        } catch (error) {
+          console.log(`⚠️ Google Places failed, trying DataForSEO business info:`, error);
+        }
+      }
+
+      // Strategy 2: Fallback to DataForSEO business info (small cost)
+      console.log(`🔍 Metadata Discovery: Checking DataForSEO business info for review count`);
+      try {
+        const businessInfoData = [{
+          location_name: location,
+          language_name: 'English',
+          ...(placeId ? { place_id: placeId } : { keyword: businessName })
+        }];
+
+        const taskResponse = await this.makeRequest('business_data/google/maps/business_info/task_post', businessInfoData);
+        
+        if (taskResponse.tasks?.[0]?.id) {
+          const taskId = taskResponse.tasks[0].id;
+          
+          // Simple polling for business info (usually faster than reviews)
+          for (let attempts = 1; attempts <= 10; attempts++) {
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            
+            const resultsResponse = await this.makeGetRequest(`business_data/google/maps/business_info/task_get/${taskId}`);
+            const task = resultsResponse.tasks?.[0];
+            
+            if (task?.status_code === 20000 && task?.result?.[0]?.items?.[0]) {
+              const businessInfo = task.result[0].items[0];
+              const reviewCount = businessInfo.user_ratings_total || businessInfo.reviews_count || 0;
+              
+              if (reviewCount > 0) {
+                console.log(`✅ DataForSEO Business Info: Found ${reviewCount} reviews`);
+                return reviewCount;
+              }
+            }
+          }
+        }
+      } catch (error) {
+        console.log(`⚠️ DataForSEO business info failed:`, error);
+      }
+
+      console.log(`❌ Metadata Discovery: Could not determine review count`);
+      return null;
+      
+    } catch (error) {
+      console.error(`💥 Error in metadata discovery:`, error);
+      return null;
+    }
+  }
+
   // INITIAL ACCOUNT SETUP: Comprehensive sync to get ALL existing reviews
   async getGoogleReviewsComprehensive(
     businessId: string, 
@@ -475,20 +542,44 @@ export class DataForSEOService {
     try {
       console.log(`🎆 INITIAL SETUP: Getting ALL existing reviews for new account`);
       
-      // FIX: DataForSEO doesn't support pagination - make single large call
-      // Use large depth to get all reviews in one API call (DataForSEO max is 4490)
-      const maxDepth = Math.min(totalDesired, 1000); // Conservative limit to avoid excessive costs
+      // ARCHITECT SOLUTION: Get total review count first, then single optimized call
+      const discoveredCount = await this.getBusinessReviewCount(businessName, placeId, location);
       
-      console.log(`📦 FIXED STRATEGY: Single API call with depth=${maxDepth} to get all reviews`);
-      console.log(`💰 Cost: ~${Math.ceil(maxDepth / 10)} billing units (actual cost based on reviews returned)`);
+      let optimalDepth: number;
+      if (discoveredCount && discoveredCount > 0) {
+        // Use discovered count + 10% buffer, rounded to billing units (multiples of 10)
+        const bufferedCount = Math.ceil(discoveredCount * 1.1);
+        optimalDepth = Math.ceil(bufferedCount / 10) * 10; // Round to billing units
+        optimalDepth = Math.min(optimalDepth, 1000); // Cap at 1000 to control costs
+        
+        console.log(`📊 METADATA-DRIVEN: Discovered ${discoveredCount} reviews, using depth=${optimalDepth} (${Math.ceil(optimalDepth / 10)} billing units)`);
+        
+      } else {
+        // Fallback: Use progressive doubling approach
+        console.log(`🔄 FALLBACK: Metadata discovery failed, using progressive strategy`);
+        optimalDepth = 100; // Start conservatively
+      }
       
       const allReviews = await this.getGoogleReviewsBatch(
         businessId, 
         businessName, 
         placeId, 
         location, 
-        maxDepth // Get all reviews in single call
+        optimalDepth
       );
+      
+      // If we got fewer reviews than expected, we're done
+      // If we got exactly what we asked for and it's less than 1000, try one more larger batch
+      if (allReviews.length === optimalDepth && optimalDepth < 1000 && !discoveredCount) {
+        console.log(`🔄 Progressive: Got full batch (${allReviews.length}), trying larger depth`);
+        const largerDepth = Math.min(optimalDepth * 3, 1000);
+        const largerBatch = await this.getGoogleReviewsBatch(businessId, businessName, placeId, location, largerDepth);
+        
+        if (largerBatch.length > allReviews.length) {
+          console.log(`✅ Progressive: Found ${largerBatch.length} total reviews with larger depth`);
+          return largerBatch;
+        }
+      }
       
       console.log(`🎉 ACCOUNT SETUP COMPLETE: ${allReviews.length} total reviews imported for ${businessName}`);
       return allReviews;
