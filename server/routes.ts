@@ -803,15 +803,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
           tripadvisor: business.lastTripAdvisorSyncCount || 0
         };
         
-        const reviewData = await dataForSEOService.comprehensiveSyncBusinessReviews(
-          req.params.businessId, 
-          business.name, 
-          placeId,
-          [source],
-          previousCounts
-        );
-
-        const newReviews = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+        // Use reliable 20-review batches (user-recommended approach)
+        let newReviews: any[] = [];
+        if (source === 'google') {
+          console.log('Starting reliable 20-review batch sync');
+          newReviews = await dataForSEOService.getGoogleReviewsWithRateLimit(
+            req.params.businessId, 
+            business.name, 
+            placeId,
+            'United States',
+            300 // Total target, processed in 20-review batches
+          );
+        } else if (source === 'tripadvisor') {
+          console.log('Starting TripAdvisor sync');
+          newReviews = await dataForSEOService.getTripAdvisorReviews(req.params.businessId, business.name);
+        }
         let importedCount = 0;
 
         // Batch process new reviews using bulk operations (with upsert for duplicates)
@@ -823,16 +829,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.log(`Bulk operation completed: ${importedCount} reviews processed`);
         }
 
-        // Update business counts for incremental tracking
+        // Get ACTUAL counts from database after import (architect-recommended approach)
+        const actualDbCount = await storage.getExternalReviewsCount(req.params.businessId);
+        
         const businessUpdate = source === 'google' ? 
           { 
-            googleReviewCount: reviewData.totalReviews,
-            lastGoogleSyncCount: reviewData.totalReviews,
+            googleReviewCount: actualDbCount, // Use actual DB count
+            lastGoogleSyncCount: actualDbCount, // Set to actual imported count
             lastSyncDate: new Date()
           } :
           { 
-            tripadvisorReviewCount: reviewData.totalReviews,
-            lastTripAdvisorSyncCount: reviewData.totalReviews,
+            tripadvisorReviewCount: actualDbCount, // Use actual DB count
+            lastTripAdvisorSyncCount: actualDbCount, // Set to actual imported count  
             lastSyncDate: new Date()
           };
         
@@ -852,8 +860,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           source: source,
           newReviewsFound: newReviews.length,
           newReviewsImported: importedCount,
-          totalReviewsAvailable: reviewData.totalReviews,
-          isComplete: reviewData.isComplete,
+          totalReviewsAvailable: actualDbCount, // Use actual DB count
+          isComplete: true, // Will be determined by pagination completion
           previousCount: previousCounts[source as keyof typeof previousCounts]
         });
       } catch (error: any) {

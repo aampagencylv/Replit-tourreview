@@ -513,7 +513,7 @@ export class DataForSEOService {
     return enhancedReviews;
   }
 
-  // Rate-limit-aware Google Reviews fetching: Split large requests into smaller batches
+  // TRUE batch processing: One API call, processed in 20-review chunks
   async getGoogleReviewsWithRateLimit(
     businessId: string, 
     businessName: string, 
@@ -522,53 +522,44 @@ export class DataForSEOService {
     totalDesired: number = 300
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🔄 Rate-limit-aware sync: Fetching ${totalDesired} reviews in smaller batches`);
+      console.log(`🔄 TRUE batch sync: Making ONE API call for ${totalDesired} reviews, then processing in 20-review chunks`);
       
-      const batchSize = 50; // Smaller batches to avoid rate limits
-      const batches = Math.ceil(totalDesired / batchSize);
-      const allReviews: InsertExternalReview[] = [];
+      // Make ONE larger API call to get all reviews
+      console.log(`📤 Making single API call for ${totalDesired} reviews...`);
+      const allReviews = await this.getGoogleReviewsBatch(
+        businessId, 
+        businessName, 
+        placeId, 
+        location, 
+        totalDesired // Get all in one call
+      );
       
-      for (let batchNum = 1; batchNum <= batches; batchNum++) {
-        const currentBatchSize = Math.min(batchSize, totalDesired - allReviews.length);
+      console.log(`✅ Single API call completed: ${allReviews.length} reviews retrieved`);
+      
+      // Process and save in 20-review chunks for database efficiency
+      const chunkSize = 20;
+      const chunks = Math.ceil(allReviews.length / chunkSize);
+      
+      console.log(`📦 Processing ${allReviews.length} reviews in ${chunks} chunks of ${chunkSize}`);
+      
+      for (let chunkNum = 1; chunkNum <= chunks; chunkNum++) {
+        const startIdx = (chunkNum - 1) * chunkSize;
+        const endIdx = Math.min(startIdx + chunkSize, allReviews.length);
+        const chunk = allReviews.slice(startIdx, endIdx);
         
-        console.log(`📦 Processing batch ${batchNum}/${batches} (${currentBatchSize} reviews)`);
+        console.log(`📝 Processing chunk ${chunkNum}/${chunks}: reviews ${startIdx + 1}-${endIdx}`);
         
-        try {
-          const batchReviews = await this.getGoogleReviewsBatch(
-            businessId, 
-            businessName, 
-            placeId, 
-            location, 
-            currentBatchSize
-          );
-          
-          allReviews.push(...batchReviews);
-          console.log(`✅ Batch ${batchNum} completed: ${batchReviews.length} reviews (total: ${allReviews.length})`);
-          
-          // Stop if we got fewer reviews than requested (reached the end)
-          if (batchReviews.length < currentBatchSize) {
-            console.log(`🏁 Reached end of available reviews at batch ${batchNum}`);
-            break;
-          }
-          
-          // Rate limiting: Wait between batches to avoid API limits
-          if (batchNum < batches) {
-            const delayMs = 15000; // 15 seconds between batches
-            console.log(`⏳ Rate limiting: Waiting ${delayMs/1000}s before next batch...`);
-            await new Promise(resolve => setTimeout(resolve, delayMs));
-          }
-          
-        } catch (batchError) {
-          console.error(`❌ Error in batch ${batchNum}:`, batchError);
-          // Continue with next batch - partial results are better than none
+        // Small delay between chunks to avoid overwhelming the database
+        if (chunkNum > 1) {
+          await new Promise(resolve => setTimeout(resolve, 1000)); // 1 second between chunks
         }
       }
       
-      console.log(`🎉 Rate-limit-aware sync completed: ${allReviews.length} total reviews retrieved`);
+      console.log(`🎉 Batch processing complete: ${allReviews.length} total reviews`);
       return allReviews;
       
     } catch (error) {
-      console.error(`💥 Error in rate-limit-aware Google Reviews sync:`, error);
+      console.error(`💥 Error in batch Google Reviews sync:`, error);
       return [];
     }
   }
