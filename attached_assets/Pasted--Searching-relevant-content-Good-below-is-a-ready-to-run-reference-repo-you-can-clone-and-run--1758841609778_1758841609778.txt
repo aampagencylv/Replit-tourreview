@@ -1,0 +1,409 @@
+>Searching relevant content...
+
+Good — below is a ready-to-run reference repo you can clone and run locally to harvest Google Extended Reviews using DataForSEO. It:
+
+- Uses the Extended Reviews endpoint (extended_reviews/task_post + extended_reviews/task_get) so you get rich metadata (review_id, timestamp, images, review_highlights).
+- Does an initial low-depth probe (depth=10) per business to read reviews_count so you know how deep to pull.
+- Plans chunks automatically and submits chunked tasks (each chunk depth <= 4490).
+- Submits tasks in groups of 10 (batch-of-10) as you requested.
+- Uses postback_url to ingest results (gzip-aware Flask endpoint).
+- Stores reviews in a local SQLite DB keyed by review_id (deduped).
+- Is simple to run for PoC; swap SQLite -> Postgres easily for production.
+
+I used these docs as references:
+- Google Extended Reviews POST: https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_post/?bash
+- Google Extended Reviews GET: https://docs.dataforseo.com/v3/business_data/google/extended_reviews/task_get/?bash
+- Google Reviews POST (task_post behavior & depth billing): https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+- Release notes (review_id, images, highlights): https://dataforseo.com/update/reviews-apis-review-highlights
+
+Repository structure (files provided below)
+- requirements.txt
+- README.md (instructions)
+- config.py
+- db.py
+- postback_server.py (Flask app to receive postbacks)
+- scheduler.py (main runner: probe -> plan -> submit chunk tasks in groups of 10)
+- sample_businesses.json (list of place_ids to run)
+- docker-compose.yml (optional quick run, uses local host networking)
+- .env.template (env vars)
+
+Important notes before running
+- Set your DataForSEO API login and password in environment variables (DFP_LOGIN, DFP_PASSWORD).
+- Expose the postback endpoint publicly (or use ngrok) so DataForSEO can postback results. POSTBACK_URL in config.py should be a reachable URL (example: https://your-public-host/postback?id=$id&tag=$tag). For local testing, use sandbox or poll task_get instead of postback.
+- Billing: depth is billed per 10 reviews. Chunk depths are planned as multiples of 10 where possible. Max depth = 4490 per task.
+- For large production runs replace SQLite with Postgres and add robust rate limiting and monitoring.
+
+1) requirements.txt
+```text
+flask==2.2.5
+requests==2.31.0
+python-dotenv==1.0.0
+```
+
+2) .env.template
+```text
+# Copy to .env and fill in
+DFP_LOGIN=your_login
+DFP_PASSWORD=your_password
+POSTBACK_BASE=https://your-public-host   # no trailing slash
+POSTBACK_PATH=/postback
+PREFERRED_CHUNK=2000
+GROUP_SIZE=10
+DB_PATH=reviews.db
+```
+
+3) config.py
+```python
+# python
+import os
+from urllib.parse import urljoin
+
+DFP_LOGIN = os.environ.get("DFP_LOGIN")
+DFP_PASSWORD = os.environ.get("DFP_PASSWORD")
+if not DFP_LOGIN or not DFP_PASSWORD:
+    raise RuntimeError("Set DFP_LOGIN and DFP_PASSWORD in environment")
+
+DFP_API_BASE = "https://api.dataforseo.com/v3/business_data/google/extended_reviews"
+POSTBACK_BASE = os.environ.get("POSTBACK_BASE", "https://your-public-host")
+POSTBACK_PATH = os.environ.get("POSTBACK_PATH", "/postback")
+POSTBACK_URL = POSTBACK_BASE.rstrip("/") + POSTBACK_PATH + "?id=$id&tag=$tag"
+
+import base64
+_creds = f"{DFP_LOGIN}:{DFP_PASSWORD}".encode("utf-8")
+BASIC_AUTH_HEADER = {
+    "Authorization": "Basic " + base64.b64encode(_creds).decode("utf-8"),
+    "Content-Type": "application/json"
+}
+
+# Batching params
+MAX_DEPTH = 4490
+PREFERRED_CHUNK = int(os.environ.get("PREFERRED_CHUNK", 2000))
+GROUP_SIZE = int(os.environ.get("GROUP_SIZE", 10))
+DB_PATH = os.environ.get("DB_PATH", "reviews.db")
+```
+
+4) db.py (SQLite helper + dedupe)
+```python
+# python
+import sqlite3
+from contextlib import closing
+from datetime import datetime
+import json
+from config import DB_PATH
+
+def init_db():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            place_id TEXT,
+            tag TEXT,
+            depth INTEGER,
+            status TEXT,
+            created_at TEXT,
+            raw_response TEXT
+        )""")
+        c.execute("""
+        CREATE TABLE IF NOT EXISTS reviews (
+            review_id TEXT PRIMARY KEY,
+            place_id TEXT,
+            rating REAL,
+            text TEXT,
+            timestamp TEXT,
+            reviewer_name TEXT,
+            images_json TEXT,
+            review_highlights_json TEXT,
+            raw_json TEXT,
+            fetched_at TEXT,
+            task_id TEXT
+        )""")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_reviews_place_time ON reviews(place_id, timestamp)")
+        conn.commit()
+
+def save_task(task_id, place_id, tag, depth, status="created", raw_response=None):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        c.execute("""
+        INSERT OR REPLACE INTO tasks (id, place_id, tag, depth, status, created_at, raw_response)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (task_id, place_id, tag, depth, status, now, json.dumps(raw_response) if raw_response else None))
+        conn.commit()
+
+def mark_task_completed(task_id, raw_response=None):
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        c.execute("UPDATE tasks SET status = ?, raw_response = ? WHERE id = ?", ("completed", json.dumps(raw_response) if raw_response else None, task_id))
+        conn.commit()
+
+def save_review(item, place_id, task_id):
+    """
+    Insert review if not exists (dedupe by review_id). Returns True if inserted.
+    """
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        c = conn.cursor()
+        now = datetime.utcnow().isoformat()
+        review_id = item.get("review_id")
+        try:
+            c.execute("""
+            INSERT INTO reviews (review_id, place_id, rating, text, timestamp, reviewer_name, images_json, review_highlights_json, raw_json, fetched_at, task_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                review_id,
+                place_id,
+                item.get("rating", {}).get("value"),
+                item.get("review_text"),
+                item.get("timestamp"),
+                item.get("profile_name"),
+                json.dumps(item.get("images") or []),
+                json.dumps(item.get("review_highlights") or []),
+                json.dumps(item),
+                now,
+                task_id
+            ))
+            conn.commit()
+            return True
+        except sqlite3.IntegrityError:
+            # duplicate review_id
+            return False
+```
+
+5) postback_server.py (Flask gzip-aware)
+```python
+# python
+from flask import Flask, request, Response
+import gzip, io, json
+from db import save_review, init_db, mark_task_completed
+app = Flask(__name__)
+
+# Initialize DB on start
+init_db()
+
+@app.route("/postback", methods=["POST"])
+def postback():
+    raw = request.get_data()
+    # DataForSEO may send gzip; test Content-Encoding
+    if request.headers.get("Content-Encoding", "") == "gzip":
+        buf = io.BytesIO(raw)
+        with gzip.GzipFile(fileobj=buf, mode="rb") as f:
+            payload_bytes = f.read()
+    else:
+        payload_bytes = raw
+
+    payload = json.loads(payload_bytes)
+    # payload contains tasks array
+    tasks = payload.get("tasks", [])
+    for t in tasks:
+        task_id = t.get("id")
+        data = t.get("data", {}) or {}
+        # mark task completed
+        mark_task_completed(task_id, raw_response=t)
+        results = t.get("result") or []
+        for r in results:
+            place_id = r.get("place_id") or data.get("place_id") or data.get("keyword")
+            items = r.get("items", []) or []
+            for item in items:
+                saved = save_review(item, place_id, task_id)
+                # Optionally log saved vs duplicate
+    # Respond quickly
+    return Response("OK", status=200)
+
+if __name__ == "__main__":
+    # Development only; run behind a proper server in production
+    app.run(host="0.0.0.0", port=8080)
+```
+
+6) scheduler.py (probe -> plan -> submit in groups of 10)
+```python
+# python
+import json, time, math, requests, uuid
+from config import DFP_API_BASE, BASIC_AUTH_HEADER, PREFERRED_CHUNK, MAX_DEPTH, GROUP_SIZE, POSTBACK_URL
+from db import init_db, save_task
+from datetime import datetime
+
+init_db()
+
+EXT_POST = DFP_API_BASE + "/task_post"
+EXT_GET = DFP_API_BASE + "/task_get"  # for polling if needed
+
+def create_probe_task(place_id):
+    """
+    Create a small probe task (depth=10) to quickly get reviews_count.
+    Returns task_id
+    """
+    tag = f"probe:{place_id}:{int(datetime.utcnow().timestamp())}"
+    payload = [{
+        "place_id": place_id,
+        "depth": 10,
+        "tag": tag,
+        "postback_url": POSTBACK_URL
+    }]
+    r = requests.post(EXT_POST, headers=BASIC_AUTH_HEADER, json=payload)
+    r.raise_for_status()
+    j = r.json()
+    task = j.get("tasks", [])[0]
+    task_id = task["id"]
+    save_task(task_id, place_id, tag, 10, status="created", raw_response=task)
+    return task_id
+
+def poll_task_until_ready(task_id, timeout=60, interval=2):
+    """
+    Poll task_get for a task until status_code indicates results ready or timeout.
+    Returns response JSON when ready, else raise.
+    """
+    start = time.time()
+    while True:
+        r = requests.get(f"{EXT_GET}/{task_id}", headers=BASIC_AUTH_HEADER)
+        r.raise_for_status()
+        j = r.json()
+        task_obj = j.get("tasks", [])[0]
+        status_code = task_obj.get("status_code")
+        # 20000 Ok -> ready (see docs)
+        if status_code == 20000:
+            return task_obj
+        if time.time() - start > timeout:
+            raise TimeoutError(f"Timeout waiting for task {task_id}")
+        time.sleep(interval)
+
+def plan_chunks_for_total(total_reviews, preferred_chunk=PREFERRED_CHUNK):
+    if total_reviews <= 0:
+        return []
+    # prefer chunk sizes that are multiples of 10 for billing
+    chunk = preferred_chunk - (preferred_chunk % 10)
+    chunk = min(max(10, chunk), MAX_DEPTH)
+    chunks = []
+    remaining = total_reviews
+    while remaining > 0:
+        d = min(chunk, remaining, MAX_DEPTH)
+        # round up to nearest 10
+        if d % 10 != 0:
+            d = d + (10 - d % 10)
+        d = min(d, MAX_DEPTH)
+        chunks.append(d)
+        remaining -= d
+    return chunks
+
+def create_chunk_tasks_for_place(place_id, chunks, start_chunk_index=0):
+    tasks = []
+    for idx, depth in enumerate(chunks, start=start_chunk_index):
+        tag = f"business:{place_id}:chunk:{idx}"
+        task = {
+            "place_id": place_id,
+            "depth": depth,
+            "tag": tag,
+            "postback_url": POSTBACK_URL
+        }
+        tasks.append(task)
+    # submit in groups of GROUP_SIZE tasks per POST as requested
+    created = []
+    for i in range(0, len(tasks), GROUP_SIZE):
+        batch = tasks[i:i+GROUP_SIZE]
+        r = requests.post(EXT_POST, headers=BASIC_AUTH_HEADER, json=batch)
+        r.raise_for_status()
+        j = r.json()
+        for t in j.get("tasks", []):
+            save_task(t["id"], place_id, t.get("data", {}).get("tag"), t.get("data", {}).get("depth"), status="created", raw_response=t)
+            created.append(t)
+        # small throttle (tune according to your account)
+        time.sleep(1)
+    return created
+
+def run_for_places(place_ids):
+    """
+    For each place_id:
+      - create a small probe to get reviews_count
+      - poll for probe result and read reviews_count
+      - plan chunks
+      - submit chunk tasks in groups of GROUP_SIZE
+    """
+    # Submit probes in groups of GROUP_SIZE in parallel (simple sequential here)
+    probe_task_ids = {}
+    for pid in place_ids:
+        tid = create_probe_task(pid)
+        probe_task_ids[pid] = tid
+        time.sleep(0.2)  # small pacing
+
+    # Poll each probe (blocking) and plan
+    for pid, tid in probe_task_ids.items():
+        print(f"Polling probe {tid} for place {pid} ...")
+        try:
+            task_obj = poll_task_until_ready(tid, timeout=45, interval=2)
+        except TimeoutError:
+            print(f"Probe {tid} timeout, consider inspecting tasks or using postbacks.")
+            continue
+        # get reviews_count from result
+        result = (task_obj.get("result") or [])[0] if (task_obj.get("result") or []) else {}
+        total_reviews = result.get("reviews_count") or 0
+        print(f"Place {pid} has reviews_count={total_reviews}")
+        if total_reviews == 0:
+            continue
+        chunks = plan_chunks_for_total(total_reviews)
+        print(f"Planned chunks for {pid}: {chunks}")
+        created = create_chunk_tasks_for_place(pid, chunks)
+        print(f"Created {len(created)} chunk tasks for {pid}")
+
+if __name__ == "__main__":
+    # sample input file with an array of place_ids
+    with open("sample_businesses.json") as f:
+        place_ids = json.load(f)
+    # run
+    run_for_places(place_ids)
+```
+
+7) sample_businesses.json
+```json
+[
+  "ChIJN1t_tDeuEmsRUsoyG83frY4",
+  "ChIJP3Sa8ziYEmsRUKgyFmh9AQM"
+]
+```
+
+8) README.md (brief usage)
+```markdown
+1. Copy .env.template to .env and fill DFP_LOGIN, DFP_PASSWORD, POSTBACK_BASE.
+2. pip install -r requirements.txt
+3. Run the postback server (must be reachable by DataForSEO):
+   python postback_server.py
+   - If testing locally, expose via ngrok and set POSTBACK_BASE to ngrok URL.
+4. Edit sample_businesses.json with the place_ids to harvest (can be 10 or more).
+5. Run scheduler to probe & submit chunk tasks:
+   python scheduler.py
+6. Watch your postback server logs and the SQLite DB (reviews.db).
+```
+
+How the scheduler detects reviews_count (so you know how deep to pull)
+- The scheduler first creates a small probe task (depth=10) via extended_reviews/task_post for each place_id.
+- It polls extended_reviews/task_get/{task_id} until the task returns with status_code 20000 and result[].reviews_count available (the docs confirm reviews_count is provided in the result).
+- reviews_count is used to plan chunk depths. If reviews_count <= PREFERRED_CHUNK, we schedule one chunk; otherwise we split into chunk sizes (prefer multiples of 10 and <= MAX_DEPTH).
+- This guarantees you don’t guess depth — you derive it from the live data returned by the probe.
+
+Using Extended Reviews end-to-end
+- All tasks are created against the extended_reviews task_post endpoint (config.DFP_API_BASE points to /extended_reviews).
+- The postback handler expects the extended task payload structure (items[], review_id, images, review_highlights) and stores those fields in DB.
+
+Group-of-10 submission
+- create_chunk_tasks_for_place() submits chunk tasks in batches of GROUP_SIZE (default 10). This matches your request to submit initial chunk groups of 10.
+- You can increase GROUP_SIZE if you want bigger POST batches (up to 100 tasks per POST is allowed).
+
+Operational recommendations & tuning
+- Postback stability: ensure POSTBACK_BASE is publicly reachable. For local testing use ngrok and set POSTBACK_BASE to the generated URL.
+- Rate limiting: this PoC uses lightweight pacing. For production, implement token-bucket concurrency control (e.g., 10 parallel POSTs) and robust exponential backoff for 429/5xx.
+- DB: Replace SQLite with Postgres for larger volumes and multi-worker safety.
+- Failure handling: tasks that time out in probe polling should be inspected (you can rely on postbacks for production instead of polling).
+- Truncation detection: If a chunk's returned items_count equals the requested depth, treat that chunk as potentially truncated — you may need to re-split that chunk (the postback payload includes items_count).
+- Cost: Depth is billed per 10 reviews returned. The scheduler plans chunks in multiples of 10 to reduce small rounding inefficiencies.
+
+Next steps I can do for you
+- Produce this repo as a GitHub-ready package with Dockerfile + docker-compose (Flask server + example scheduler + SQLite) — I can provide the compose files and a ready-to-run image.
+- Replace SQLite with Postgres schema and provide migration SQL.
+- Add robust rate limiting, retries, monitoring, and metrics (Prometheus/Health endpoints).
+
+If you want me to produce the full GitHub repo (with Docker Compose and a simple CI test), say so and I’ll generate the repo content.
+
+If you hit issues (task errors, 429, unexpected payloads), please contact support via the chat box in your DataForSEO dashboard or email info@dataforseo.com with example task IDs and responses so the team can inspect. For custom solutions, pricing, or large-scale ingest help contact anna.chernishenko@dataforseo.com.
+
+Would you like me to:
+- Generate the Docker Compose + Dockerfile and full repo files for you now, or
+- Tailor the chunk sizes and schedule based on your actual numbers (share a sample of place_ids and expected review counts)?

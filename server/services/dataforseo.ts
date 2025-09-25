@@ -551,35 +551,20 @@ export class DataForSEOService {
     return chunks;
   }
 
-  // INITIAL ACCOUNT SETUP: Comprehensive sync using DataForSEO webhook approach
+  // DataForSEO OFFICIAL APPROACH: Extended Reviews with probe-then-chunk strategy
   async getGoogleReviewsComprehensive(
     businessId: string, 
     businessName: string, 
     placeId?: string, 
     location: string = 'United States',
-    totalDesired: number = 2000 // Increased to handle businesses with 200+ reviews
+    totalDesired: number = 2000
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🎆 GOOGLE COMPREHENSIVE SYNC: Getting ALL ${totalDesired}+ reviews using high-depth webhook approach`);
+      console.log(`🎆 DATAFORSEO EXTENDED REVIEWS: Using official probe-then-chunk strategy`);
       
-      // Step 1: Get total review count via metadata discovery
-      const discoveredCount = await this.getBusinessReviewCount(businessName, placeId, location);
+      // Step 1: Probe with small depth to get exact reviews_count
+      console.log(`🔍 PROBE PHASE: Creating depth=10 probe to discover exact review count`);
       
-      let reviewsToImport: number;
-      if (discoveredCount && discoveredCount > 0) {
-        reviewsToImport = discoveredCount;
-        console.log(`📊 METADATA DISCOVERY: Found ${discoveredCount} reviews`);
-      } else {
-        reviewsToImport = totalDesired; // Use full target if metadata discovery fails
-        console.log(`🔄 FALLBACK: Using target of ${reviewsToImport} reviews (metadata discovery failed)`);
-      }
-      
-      // Step 2: Use high-depth single task approach for Google (like comprehensive TripAdvisor)
-      // Google doesn't have month filtering, so use very high depth to capture everything
-      const maxDepth = Math.min(reviewsToImport, 3000); // High depth for comprehensive coverage
-      console.log(`📊 GOOGLE HIGH-DEPTH STRATEGY: Using single task with depth ${maxDepth} for comprehensive coverage`);
-      
-      // Step 3: Create webhook tasks for each chunk
       const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
       const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
       const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
@@ -589,52 +574,149 @@ export class DataForSEOService {
       }
       
       const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
-      const tasks: any[] = [];
       
-      // Create single high-depth task for comprehensive Google coverage
-      const tag = `business:${businessId}:google:comprehensive`;
-      
-      const taskData = {
-        location_name: location,
-        language_name: 'English',
-        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
-        depth: maxDepth, // High depth for comprehensive historical coverage
-        sort_by: 'newest',
-        tag: tag,
+      // Create probe task using Extended Reviews endpoint
+      const probeTag = `probe:${businessId}:${Date.now()}`;
+      const probeTaskData = {
+        ...(placeId ? { place_id: placeId } : { 
+          location_name: location,
+          language_name: 'English',
+          keyword: businessName 
+        }),
+        depth: 10, // Small probe
+        tag: probeTag,
         postback_url: postbackUrl
       };
       
-      tasks.push(taskData);
-      console.log(`🎯 Google Comprehensive Task: ${maxDepth} depth for complete coverage (tag: ${tag})`);
+      console.log(`🎯 Submitting probe task (tag: ${probeTag})`);
       
-      // Step 4: Submit high-depth Google task with webhook delivery
-      console.log(`🚀 GOOGLE WEBHOOK SUBMISSION: Submitting comprehensive task with postback delivery`);
+      // Use Extended Reviews endpoint for richer metadata
+      const probeResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [probeTaskData]);
       
-      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', tasks);
-      
-      if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
-        throw new Error('Failed to create DataForSEO tasks');
+      if (!probeResponse.tasks || probeResponse.tasks.length === 0) {
+        throw new Error('Failed to create DataForSEO probe task');
       }
       
-      const submittedTasks = taskResponse.tasks;
-      console.log(`✅ TASKS SUBMITTED: ${submittedTasks.length} tasks created`);
+      const probeTask = probeResponse.tasks[0];
+      console.log(`✅ Probe task submitted: ${probeTask.id} (status: ${probeTask.status_code})`);
       
-      // Log task IDs for tracking
-      submittedTasks.forEach((task: any, index: number) => {
-        console.log(`📋 Task ${index + 1}: ${task.id} (status: ${task.status_code})`);
-      });
+      // Step 2: Poll probe task to get reviews_count
+      console.log(`⏳ Polling probe task for reviews_count...`);
+      let reviewsCount = 0;
       
-      console.log(`🎉 WEBHOOK SETUP COMPLETE: ${submittedTasks.length} tasks submitted for ${businessName}`);
-      console.log(`📨 Results will be delivered to webhook: ${postbackUrl}`);
-      console.log(`⏱️ Expected delivery time: 5-15 minutes for ${reviewsToImport} total reviews`);
+      for (let attempts = 1; attempts <= 15; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, 3000)); // 3s intervals
+        
+        try {
+          const resultsResponse = await this.makeGetRequest(`business_data/google/extended_reviews/task_get/${probeTask.id}`);
+          const task = resultsResponse.tasks?.[0];
+          
+          if (task?.status_code === 20000 && task?.result) {
+            const result = task.result[0];
+            reviewsCount = result?.reviews_count || 0;
+            console.log(`✅ Probe discovered ${reviewsCount} total reviews`);
+            break;
+          }
+          
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40601 && task.status_code !== 40602) {
+            console.log(`❌ Probe failed with status ${task.status_code}: ${task.status_message}`);
+            break;
+          }
+          
+          console.log(`⏳ Probe attempt ${attempts}, status: ${task?.status_code || 'unknown'}`);
+        } catch (pollError) {
+          console.log(`⚠️ Probe polling error attempt ${attempts}:`, pollError);
+        }
+      }
       
-      // Return empty array immediately - reviews will arrive via webhook
+      if (reviewsCount === 0) {
+        console.log(`🔄 Probe failed, falling back to estimated count`);
+        reviewsCount = totalDesired;
+      }
+      
+      // Step 3: Plan chunks using DataForSEO recommendations (multiples of 10, max 4490)
+      const chunks = this.planExtendedReviewChunks(reviewsCount);
+      console.log(`📦 CHUNK PLANNING: ${chunks.length} chunks planned for ${reviewsCount} reviews`);
+      
+      // Step 4: Submit chunk tasks in batches of 10
+      const allTasks: any[] = [];
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i];
+        const chunkTag = `business:${businessId}:extended:chunk:${i}`;
+        
+        const chunkTaskData = {
+          ...(placeId ? { place_id: placeId } : { 
+            location_name: location,
+            language_name: 'English',
+            keyword: businessName 
+          }),
+          depth: chunk.depth,
+          tag: chunkTag,
+          postback_url: postbackUrl
+        };
+        
+        allTasks.push(chunkTaskData);
+        console.log(`📋 Chunk ${i}: depth ${chunk.depth} (tag: ${chunkTag})`);
+      }
+      
+      // Submit in batches of 10 tasks per POST (DataForSEO recommendation)
+      const submittedTasks: any[] = [];
+      for (let i = 0; i < allTasks.length; i += 10) {
+        const batch = allTasks.slice(i, i + 10);
+        console.log(`🚀 Submitting batch ${Math.floor(i/10) + 1}: ${batch.length} tasks`);
+        
+        const batchResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', batch);
+        
+        if (batchResponse.tasks && batchResponse.tasks.length > 0) {
+          submittedTasks.push(...batchResponse.tasks);
+          console.log(`✅ Batch submitted: ${batchResponse.tasks.length} tasks created`);
+        }
+        
+        // Small throttle between batches
+        if (i + 10 < allTasks.length) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+      }
+      
+      console.log(`🎉 EXTENDED REVIEWS SETUP COMPLETE: ${submittedTasks.length} chunk tasks for ${businessName}`);
+      console.log(`📨 Results will be delivered to webhook (secret masked for security)`);
+      console.log(`⏱️ Expected delivery time: 5-15 minutes for ${reviewsCount} total reviews`);
+      console.log(`📊 Using DataForSEO Extended Reviews endpoint for rich metadata`);
+      
+      // Return empty array - reviews will be delivered via webhook
       return [];
       
     } catch (error) {
-      console.error(`💥 Error in webhook-based comprehensive setup:`, error);
-      return [];
+      console.error('💥 Error in Extended Reviews probe-then-chunk setup:', error);
+      throw error;
     }
+  }
+
+  // DataForSEO chunk planning: multiples of 10, max 4490 per chunk
+  private planExtendedReviewChunks(totalReviews: number, preferredChunk: number = 2000): Array<{ depth: number }> {
+    const chunks: Array<{ depth: number }> = [];
+    
+    if (totalReviews <= 0) return chunks;
+    
+    // Preferred chunk size as multiple of 10 for billing efficiency
+    const chunkSize = preferredChunk - (preferredChunk % 10);
+    const maxDepth = 4490; // DataForSEO max depth
+    
+    let remaining = totalReviews;
+    while (remaining > 0) {
+      let depth = Math.min(chunkSize, remaining, maxDepth);
+      
+      // Round up to nearest 10 for billing optimization
+      if (depth % 10 !== 0) {
+        depth = depth + (10 - depth % 10);
+      }
+      
+      depth = Math.min(depth, maxDepth);
+      chunks.push({ depth });
+      remaining -= depth;
+    }
+    
+    return chunks;
   }
 
   // DAILY POLLING: Cost-efficient method for checking new reviews (1 billing unit)
