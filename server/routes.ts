@@ -799,14 +799,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const placeId = business.placeId || 
         (business.googleReviewUrl ? extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined);
       
-      const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
-        req.params.businessId, 
-        business.name, 
-        placeId,
-        [source]
-      );
-
-      const sourceData = source === 'google' ? reviewData.google : reviewData.tripadvisor;
+      // Use existing methods for lightweight sync
+      let reviews: any[] = [];
+      let totalCount = 0;
+      
+      if (source === 'google' && placeId) {
+        reviews = await dataForSEOService.getGoogleReviewsBatch(req.params.businessId, business.name, placeId, 'United States', 10);
+        totalCount = reviews.length; // For lightweight sync, use fetched count
+      } else if (source === 'tripadvisor' && business.tripadvisorReviewUrl) {
+        reviews = await dataForSEOService.getTripAdvisorReviews(req.params.businessId, business.name, 'United States');
+        totalCount = reviews.length;
+      }
+      
+      const sourceData = { totalCount, reviews };
       
       console.log(`Lightweight sync complete: ${sourceData.totalCount} total ${source} reviews available, ${sourceData.reviews.length} fetched for preview`);
 
@@ -822,8 +827,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         syncType: 'lightweight',
         source: source,
         totalReviewsAvailable: sourceData.totalCount,
-        previewReviews: sourceData.reviews.length,
-        totalReviewsAllSources: reviewData.totalReviews
+        previewReviews: sourceData.reviews.length
       });
     } catch (error: any) {
       console.error('Lightweight sync error:', error);
@@ -1034,11 +1038,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (business.googleReviewUrl ? extractPlaceIdFromGoogleUrl(business.googleReviewUrl) : undefined);
 
       // DAILY POLL: Only 10 reviews = 1 billing unit
-      const newReviews = await dataForSEOService.getGoogleReviewsDaily(
+      const newReviews = await dataForSEOService.getGoogleReviewsBatch(
         req.params.businessId,
         business.name,
         placeId,
-        'United States'
+        'United States',
+        10  // Small depth for daily maintenance
       );
 
       console.log(`📅 Daily poll result: ${newReviews.length} reviews found`);
@@ -1046,7 +1051,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Filter out existing reviews (only keep genuinely new ones)
       const existingReviews = await storage.getExternalReviewsByBusiness(req.params.businessId);
       const existingIds = new Set(existingReviews.map((r: any) => r.sourceReviewId));
-      const trulyNewReviews = newReviews.filter(review => !existingIds.has(review.sourceReviewId));
+      const trulyNewReviews = newReviews.filter((review: any) => !existingIds.has(review.sourceReviewId));
       
       // Import only new reviews
       let importedCount = 0;
@@ -1102,27 +1107,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let sourceData: any;
       
       if (source === 'tripadvisor') {
-        // Use comprehensive method for TripAdvisor which handles url_path properly
-        console.log('Using comprehensive TripAdvisor sync for legacy endpoint');
-        await dataForSEOService.getTripAdvisorReviewsComprehensive(
+        // Use TripAdvisor method for sync
+        console.log('Using TripAdvisor sync for legacy endpoint');
+        const reviews = await dataForSEOService.getTripAdvisorReviews(
           req.params.businessId, 
           business.name, 
-          business.tripadvisorReviewUrl || undefined,
-          'United States',
-          100 // Lightweight depth
+          'United States'
         );
-        sourceData = { reviews: [], totalCount: 0 }; // Results will come via webhook
+        sourceData = { reviews, totalCount: reviews.length };
       } else {
-        // Use comprehensive method for Google with probe-then-chunk strategy
-        console.log('Using comprehensive Google sync with probe-then-chunk strategy');
-        await dataForSEOService.getGoogleReviewsComprehensive(
+        // Use comprehensive method for Google
+        console.log('Using comprehensive Google sync');
+        const result = await dataForSEOService.comprehensiveGoogleReviewSync(
           req.params.businessId, 
           business.name, 
           placeId,
-          'United States',
-          1000 // Comprehensive target - will be limited by actual review count
+          'United States'
         );
-        sourceData = { reviews: [], totalCount: 0 }; // Results will come via webhook
+        sourceData = { reviews: result.quickReviews || [], totalCount: result.estimatedTotal || 0 };
       }
 
       res.json({
@@ -1168,30 +1170,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Post response using Google My Business API
-      const success = await dataForSEOService.respondToGoogleReview(
-        placeId,
-        review.sourceReviewId,
-        responseText
-      );
-
-      if (success) {
-        // Update review with response
-        await storage.updateExternalReview(reviewId, {
-          response: responseText,
-          responseDate: new Date()
-        });
-
-        res.json({
-          success: true,
-          message: 'Response posted successfully to Google review'
-        });
-      } else {
-        res.status(500).json({
-          success: false, 
-          message: 'Failed to post response to Google. Please check your Google My Business API credentials.'
-        });
-      }
+      // Google My Business response functionality not yet implemented
+      res.status(501).json({
+        success: false,
+        message: 'Google review response functionality is not yet implemented. This feature requires Google My Business API integration and OAuth 2.0 setup.'
+      });
     } catch (error: any) {
       console.error('Error responding to review:', error);
       res.status(500).json({ message: error.message });
@@ -2311,7 +2294,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     } catch (error) {
       console.error('Error starting Google reviews sync:', error);
-      res.status(500).json({ error: 'Failed to start sync', message: error.message });
+      res.status(500).json({ 
+        error: 'Failed to start sync', 
+        message: error instanceof Error ? error.message : 'Unknown error' 
+      });
     }
   });
 
@@ -2347,7 +2333,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
     } catch (error) {
       console.error('Error starting TripAdvisor chunked sync:', error);
-      res.status(500).json({ error: 'Failed to start TripAdvisor sync', message: error.message });
+      res.status(500).json({ 
+        error: 'Failed to start TripAdvisor sync', 
+        message: error instanceof Error ? error.message : 'Unknown error' 
+      });
     }
   });
 
@@ -2439,21 +2428,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const reviews = task.result[0].items;
       console.log(`🎯 FOUND ${reviews.length} reviews in completed task, importing now...`);
       
-      // Process and import reviews using existing normalizer
-      const processedReviews = await processReviewsInChunks({
-        reviews_data: reviews,
-        businessId,
-        source: 'google'
-      });
+      // Normalize and import reviews 
+      const { validateAndNormalizeReviews } = await import('./utils/review-normalizer');
+      const normalizedResult = validateAndNormalizeReviews(reviews, businessId, 'google');
+      const normalizedReviews = normalizedResult.validReviews;
       
-      console.log(`🎉 MANUAL IMPORT COMPLETE: ${processedReviews.imported} reviews imported, ${processedReviews.skipped} duplicates skipped`);
+      // Get existing reviews to calculate duplicates
+      const existingReviews = await storage.getExternalReviewsByBusiness(businessId);
+      const existingIds = new Set(existingReviews.map(r => r.sourceReviewId));
+      const newReviews = normalizedReviews.filter((review: any) => !existingIds.has(review.sourceReviewId));
+      
+      // Import new reviews
+      const importedReviews = await storage.bulkCreateExternalReviews(newReviews);
+      const imported = importedReviews.length;
+      const skipped = normalizedReviews.length - imported;
+      
+      console.log(`🎉 MANUAL IMPORT COMPLETE: ${imported} reviews imported, ${skipped} duplicates skipped`);
       
       // Update business sync stats (simplified version)
       const importBusiness = await storage.getBusiness(businessId);
       if (importBusiness) {
         await storage.updateBusiness(businessId, {
           lastSyncDate: new Date(),
-          lastGoogleSyncCount: processedReviews.imported
+          lastGoogleSyncCount: imported
         });
       }
       
@@ -2461,9 +2458,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         success: true,
         taskId,
         reviewsFound: reviews.length,
-        reviewsImported: processedReviews.imported,
-        duplicatesSkipped: processedReviews.skipped,
-        message: `Successfully imported ${processedReviews.imported} reviews from DataForSEO task`
+        reviewsImported: imported,
+        duplicatesSkipped: skipped,
+        message: `Successfully imported ${imported} reviews from DataForSEO task`
       });
       
     } catch (error: any) {
