@@ -347,12 +347,12 @@ export class DataForSEOService {
             businessId,
             source: 'google',
             sourceReviewId: reviewId,
-            reviewerName: review.reviewer_name || review.author_name || 'Anonymous',
-            reviewerAvatar: review.reviewer_image_url || review.author_image || null,
-            rating: review.rating || 0,
-            reviewText: review.review_text || review.text || '',
-            reviewDate: new Date(review.review_datetime || review.timestamp || Date.now()),
-            sourceUrl: review.review_link || null,
+            reviewerName: review.profile_name || 'Anonymous', // ✅ Fixed: Use profile_name
+            reviewerAvatar: review.profile_image_url || null, // ✅ Fixed: Use profile_image_url
+            rating: review.rating?.value || 0, // ✅ Fixed: Extract value from rating object
+            reviewText: review.review_text || '',
+            reviewDate: new Date(review.timestamp || Date.now()), // ✅ Fixed: Use timestamp directly
+            sourceUrl: review.review_url || null, // ✅ Fixed: Use review_url
           });
           
           existingReviewIds.add(reviewId);
