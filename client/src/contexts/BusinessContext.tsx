@@ -25,15 +25,14 @@ interface BusinessProviderProps {
 }
 
 const STORAGE_KEY = "selectedBusinessId";
-const DEFAULT_BUSINESS_ID = "demo-business-123";
 
 export function BusinessProvider({ children }: BusinessProviderProps) {
-  // Initialize with stored value or default
-  const [selectedBusinessId, setSelectedBusinessId] = useState<string>(() => {
+  // Initialize with stored value or null if none found
+  const [selectedBusinessId, setSelectedBusinessId] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(STORAGE_KEY) || DEFAULT_BUSINESS_ID;
+      return localStorage.getItem(STORAGE_KEY);
     } catch {
-      return DEFAULT_BUSINESS_ID;
+      return null;
     }
   });
 
