@@ -7,35 +7,6 @@ const app = express();
 app.use(express.json({ limit: '200mb' })); // Increased for DataForSEO webhook payloads
 app.use(express.urlencoded({ extended: false, limit: '200mb' }));
 
-app.use((req, res, next) => {
-  const start = Date.now();
-  const path = req.path;
-  let capturedJsonResponse: Record<string, any> | undefined = undefined;
-
-  const originalResJson = res.json;
-  res.json = function (bodyJson, ...args) {
-    capturedJsonResponse = bodyJson;
-    return originalResJson.apply(res, [bodyJson, ...args]);
-  };
-
-  res.on("finish", () => {
-    const duration = Date.now() - start;
-    if (path.startsWith("/api")) {
-      let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-      if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
-      }
-
-      if (logLine.length > 80) {
-        logLine = logLine.slice(0, 79) + "…";
-      }
-
-      log(logLine);
-    }
-  });
-
-  next();
-});
 
 (async () => {
   const server = await registerRoutes(app);
@@ -123,7 +94,7 @@ function startNightlyReviewScheduler() {
       );
 
       if (pendingTasks.length > 0) {
-        log(`🔍 Background polling: Checking ${pendingTasks.length} pending DataForSEO tasks`);
+        log(`Background polling: Checking ${pendingTasks.length} pending DataForSEO tasks`);
 
         for (const job of pendingTasks) {
           const pollingDurationMinutes = Math.floor(
@@ -132,7 +103,7 @@ function startNightlyReviewScheduler() {
 
           // Check if job has exceeded time budget
           if (pollingDurationMinutes > (job.maxPollingMinutes || 45)) {
-            log(`⏰ Task ${job.dataforSeoTaskId} exceeded time budget (${pollingDurationMinutes}m)`);
+            log(`Task ${job.dataforSeoTaskId} exceeded time budget (${pollingDurationMinutes}m)`);
             await storage.updateReviewSyncJob(job.id, {
               status: 'queued_timeout',
               errorMessage: `Task exceeded ${job.maxPollingMinutes}m time budget`,
@@ -153,7 +124,7 @@ function startNightlyReviewScheduler() {
               if (task?.status_code === 20000 && task?.result) {
                 // Task completed - process reviews immediately (fallback for missed pingbacks)
                 const reviews = task.result[0]?.items || [];
-                log(`✅ Active polling: Task ${job.dataforSeoTaskId} completed with ${reviews.length} reviews`);
+                log(`Active polling: Task ${job.dataforSeoTaskId} completed with ${reviews.length} reviews`);
                 
                 const processedReviews = reviews
                   .filter((review: any) => review.review_id)

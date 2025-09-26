@@ -76,14 +76,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/businesses/:id', async (req, res) => {
     try {
-      console.log(`Looking for business: ${req.params.id}`);
       const business = await storage.getBusiness(req.params.id);
-      // SECURITY: Mask webhook secret in logs
-      const businessForLogging = business ? {
-        ...business,
-        webhookUrl: business.webhookUrl ? business.webhookUrl.replace(/secret=[^&]*/, 'secret=***MASKED***') : null
-      } : business;
-      console.log(`Business result:`, businessForLogging);
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
       }
@@ -133,9 +126,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get('/api/campaigns/:id', async (req, res) => {
     try {
-      console.log(`Looking for campaign: ${req.params.id}`);
       const campaign = await storage.getCampaign(req.params.id);
-      console.log(`Campaign result:`, campaign);
       if (!campaign) {
         return res.status(404).json({ message: 'Campaign not found' });
       }
