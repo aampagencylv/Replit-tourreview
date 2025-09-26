@@ -78,7 +78,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       console.log(`Looking for business: ${req.params.id}`);
       const business = await storage.getBusiness(req.params.id);
-      console.log(`Business result:`, business);
+      // SECURITY: Mask webhook secret in logs
+      const businessForLogging = business ? {
+        ...business,
+        webhookUrl: business.webhookUrl ? business.webhookUrl.replace(/secret=[^&]*/, 'secret=***MASKED***') : null
+      } : business;
+      console.log(`Business result:`, businessForLogging);
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
       }
@@ -964,19 +969,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         );
         sourceData = { reviews: [], totalCount: 0 }; // Results will come via webhook
       } else {
-        // Use lightweight method for Google
-        const reviewData = await dataForSEOService.lightweightSyncBusinessReviews(
+        // Use comprehensive method for Google with probe-then-chunk strategy
+        console.log('Using comprehensive Google sync with probe-then-chunk strategy');
+        await dataForSEOService.getGoogleReviewsComprehensive(
           req.params.businessId, 
           business.name, 
           placeId,
-          [source]
+          'United States',
+          1000 // Comprehensive target - will be limited by actual review count
         );
-        sourceData = reviewData.google;
+        sourceData = { reviews: [], totalCount: 0 }; // Results will come via webhook
       }
 
       res.json({
         success: true,
-        syncType: 'legacy_lightweight',
+        syncType: 'comprehensive_webhook_based',
         reviewsFound: sourceData.reviews.length,
         totalReviewsFound: sourceData.totalCount
       });
