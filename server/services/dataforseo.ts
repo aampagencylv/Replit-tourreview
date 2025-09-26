@@ -228,6 +228,122 @@ export class DataForSEOService {
     return 'United States'; // Fallback
   }
 
+  /**
+   * SHARED HELPER: Consolidates probe + full pull workflow for Google and TripAdvisor
+   * Reduces code duplication across sync methods
+   */
+  private async executeProbeFullPullWorkflow(config: {
+    businessId: string;
+    source: 'google' | 'tripadvisor';
+    taskData: any; // Base task configuration
+    endpoint: string; // API endpoint (google/reviews or tripadvisor/reviews)
+    synchronous?: boolean; // Use polling vs webhooks
+    tag?: string; // Task tag for tracking
+    maxDepth?: number; // Maximum depth for full pull
+  }): Promise<{ success: boolean; jobId: string; taskId: string; reviewsImported?: number; error?: string }> {
+    
+    const { storage } = await import('../storage');
+    
+    try {
+      // Create sync job for tracking
+      const job = await storage.createReviewSyncJob({
+        businessId: config.businessId,
+        source: config.source,
+        status: 'pending',
+        requestedAt: new Date(),
+        dataforSeoTaskId: null,
+        taskDepth: 10, // Start with probe depth
+        maxPollingMinutes: 45,
+      });
+
+      // STEP 1: Run probe with depth=10
+      const probeTaskData = [{
+        ...config.taskData,
+        depth: 10,
+        tag: config.tag || `probe_${config.businessId}`,
+      }];
+
+      console.log(`🔍 PROBE: Submitting ${config.source} probe task (depth=10)`);
+      const probeResponse = await this.makeRequest(`business_data/${config.endpoint}/task_post`, probeTaskData);
+      
+      if (!probeResponse?.tasks?.[0]?.id) {
+        throw new Error(`Failed to create ${config.source} probe task`);
+      }
+
+      const probeTaskId = probeResponse.tasks[0].id;
+      console.log(`✅ PROBE: Task created: ${probeTaskId}`);
+
+      // Update job with probe task ID
+      await storage.updateReviewSyncJob(job.id, {
+        dataforSeoTaskId: probeTaskId,
+        status: 'running',
+        startedAt: new Date(),
+      });
+
+      if (!config.synchronous) {
+        // Webhook-based: Return immediately, webhook will continue
+        console.log(`🔗 WEBHOOK: ${config.source} probe ${probeTaskId} - will continue via webhook`);
+        return { success: true, jobId: job.id, taskId: probeTaskId };
+      }
+
+      // STEP 2: Wait for probe to complete (synchronous mode)
+      const probeTask = await this.waitForTask(probeTaskId, 120, config.source);
+      const probeResult = probeTask.result?.[0];
+      
+      if (!probeResult) {
+        throw new Error('Probe task completed but returned no result');
+      }
+
+      // Extract total reviews count
+      const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
+      console.log(`📊 PROBE: Found ${totalReviews} total reviews`);
+
+      // STEP 3: Calculate full depth and run full pull
+      const maxDepth = config.maxDepth || (config.source === 'google' ? 1000 : 300);
+      const fullDepth = Math.min(totalReviews, maxDepth);
+      
+      if (fullDepth <= 10) {
+        console.log(`✅ PROBE SUFFICIENT: Only ${totalReviews} reviews, using probe results`);
+        // TODO: Process probe results and return count
+        return { success: true, jobId: job.id, taskId: probeTaskId, reviewsImported: 0 };
+      }
+
+      // Create full task
+      const fullTaskData = [{
+        ...config.taskData,
+        depth: fullDepth,
+        tag: `full_${config.businessId}`,
+      }];
+
+      console.log(`🚀 FULL PULL: Creating full task (depth=${fullDepth})`);
+      const fullResponse = await this.makeRequest(`business_data/${config.endpoint}/task_post`, fullTaskData);
+      
+      if (!fullResponse?.tasks?.[0]?.id) {
+        throw new Error(`Failed to create ${config.source} full task`);
+      }
+
+      const fullTaskId = fullResponse.tasks[0].id;
+      console.log(`✅ FULL PULL: Task created: ${fullTaskId}`);
+
+      // Wait for full task to complete
+      const fullTask = await this.waitForTask(fullTaskId, 900, config.source); // 15min for full pull
+      // TODO: Process full results and return count
+
+      console.log(`🎉 PROBE+FULL COMPLETE: ${config.source} workflow finished`);
+      return { success: true, jobId: job.id, taskId: fullTaskId, reviewsImported: 0 };
+
+    } catch (error: any) {
+      console.error(`💥 PROBE+FULL FAILED (${config.source}):`, error);
+      return { 
+        success: false, 
+        jobId: '', 
+        taskId: '',
+        reviewsImported: 0, 
+        error: error.message 
+      };
+    }
+  }
+
   // ROBUST SYNC: Synchronous probe → full-pull based on Python script (no webhooks needed)
   async startRobustGoogleReviewsSync(businessId: string, placeId: string): Promise<{ success: boolean; jobId: string; reviewsImported: number; error?: string }> {
     try {
