@@ -799,43 +799,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
           tripadvisor: business.lastTripAdvisorSyncCount || 0
         };
         
-        // Use reliable 20-review batches (user-recommended approach)
-        let newReviews: any[] = [];
+        // Create tasks and get task IDs for proper tracking
+        let taskIds: string[] = [];
+        let taskSource = '';
+        
         if (source === 'google') {
-          console.log('Starting reliable 20-review batch sync');
-          // INITIAL SETUP: Comprehensive sync to get ALL existing reviews for new accounts
-          console.log('COMPREHENSIVE SYNC: Getting all existing reviews for account setup');
-          newReviews = await dataForSEOService.getGoogleReviewsComprehensive(
+          console.log('🚀 Creating Google reviews task with task ID tracking');
+          const taskResult = await dataForSEOService.createGoogleReviewsTask(
             req.params.businessId, 
             business.name, 
             placeId,
             'United States',
-            300 // Target all reviews for new account setup
+            2000 // Target comprehensive reviews
           );
+          taskIds = [taskResult.taskId];
+          taskSource = taskResult.source;
+          console.log(`✅ Google task created: ${taskResult.taskId}`);
         } else if (source === 'tripadvisor') {
-          console.log('Starting TripAdvisor comprehensive sync');
-          // COMPREHENSIVE SETUP: Get ALL existing TripAdvisor reviews for account setup
-          console.log('TRIPADVISOR COMPREHENSIVE SYNC: Getting all existing reviews for account setup');
-          newReviews = await dataForSEOService.getTripAdvisorReviewsComprehensive(
+          console.log('🚀 Creating TripAdvisor reviews tasks with task ID tracking');
+          const taskResult = await dataForSEOService.createTripAdvisorReviewsTasks(
             req.params.businessId, 
             business.name, 
             business.tripadvisorReviewUrl || undefined,
             'United States',
-            500 // Target all reviews for new account setup
+            500 // Target comprehensive reviews
           );
+          taskIds = taskResult.taskIds;
+          taskSource = taskResult.source;
+          console.log(`✅ TripAdvisor tasks created: ${taskResult.taskIds.length} tasks`);
         }
-        let importedCount = 0;
 
-        // WEBHOOK-BASED APPROACH: Tasks submitted, reviews will arrive via webhook
-        console.log(`🎯 WEBHOOK TASKS SUBMITTED: Comprehensive sync initiated for ${source} reviews`);
+        // CRITICAL FIX: Save task IDs to sync job for webhook processing
+        console.log(`💾 Saving ${taskIds.length} task IDs to sync job ${syncJob.id}`);
         
-        // Update sync job to 'processing' status (will be completed by webhook)
+        // Update sync job to 'processing' with task IDs
         await storage.updateReviewSyncJob(syncJob.id, {
-          status: 'processing', // Changed from 'completed' to 'processing'
+          status: 'processing',
+          dataforSeoTaskId: taskIds.join(','), // Store multiple task IDs as comma-separated
           reviewsFound: 0, // Will be updated by webhook
           reviewsImported: 0, // Will be updated by webhook
           // completedAt will be set by webhook
         });
+        
+        console.log(`🎯 TASK IDS SAVED: Sync job ${syncJob.id} now tracking ${taskIds.length} DataForSEO tasks`);
 
         res.json({
           success: true,
@@ -843,8 +849,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           source: source,
           message: 'Webhook tasks submitted successfully',
           deliveryMethod: 'webhook',
-          tasksSubmitted: 1, // Tasks submitted to DataForSEO
-          estimatedDeliveryTime: '5-15 minutes',
+          tasksSubmitted: taskIds.length, // Actual tasks submitted to DataForSEO
+          taskIds: taskIds, // Include task IDs in response for debugging
+          estimatedDeliveryTime: source === 'google' ? '5-15 minutes' : '10-30 minutes',
           newReviewsFound: 0, // Will be updated by webhook
           newReviewsImported: 0, // Will be updated by webhook
           isComplete: false, // Will be completed by webhook
