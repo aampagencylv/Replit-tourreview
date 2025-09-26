@@ -684,3 +684,5 @@ export class DataForSEOService {
     }
   }
 }
+
+export const dataForSEOService = new DataForSEOService();

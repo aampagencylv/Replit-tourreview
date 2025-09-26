@@ -1,0 +1,117 @@
+Thanks — this is very helpful. Based on the payload and task id you provided, here’s a focused troubleshooting and recovery plan plus exact commands you can run right now to determine why you’re not getting all reviews imported, and how to complete a reliable probe → full-pull flow for Vegas Jeep Tours (place_id: ChIJcakwmpjFyIARBtuYd51dmG0).
+
+What I see from your details
+
+You correctly submitted a probe task (depth: 10, sort_by: newest) and the API returned Task Created (20100) with id 09260629-1140-0298-0000-94c1384ab358. Good.
+The task is currently 40602 (In Queue). That means it’s still being processed by DataForSEO and hasn’t yet returned results (or postback hasn’t fired). This is a normal processing state, but if it remains in queue for longer than expected there are a few possible causes (backlog, rate limits, postback failure, account/billing issues).
+Immediate checks you can run now
+
+Poll the Task GET to see current status/result. Replace cred and run:
+# bash
+login="YOUR_LOGIN"
+password="YOUR_PASSWORD"
+cred="$(printf ${login}:${password} | base64)"
+
+curl --location --request GET "https://api.dataforseo.com/v3/business_data/google/reviews/task_get/09260629-1140-0298-0000-94c1384ab358" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json"
+If status_code becomes 20000 (Ok) the result array will be present.
+If still 40602 (In Queue) the task hasn’t finished — wait/poll or check Tasks Ready.
+If you expected a webhook/postback but didn’t receive it:
+Check your server logs for incoming POSTs from DataForSEO near the time the task completed. Confirm your endpoint:
+Responds within 10 seconds with HTTP 200 (or 2xx) to acknowledge the postback.
+Accepts gzip-compressed POST bodies (DataForSEO sends results gzip-compressed).
+If your endpoint fails or times out, DataForSEO moves the task to Tasks Ready and you must fetch results by id or via Tasks Ready.
+Query Tasks Ready (list of completed tasks waiting for retrieval)
+# bash
+curl --location --request GET "https://api.dataforseo.com/v3/business_data/google/reviews/tasks_ready" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json"
+Look for your task id (09260629-1140-0298-0000-94c1384ab358) in the response. If it’s present here, the postback failed and you should GET the result by id.
+If the task completes successfully
+
+The probe result will include result[0].reviews_count and result[0].items (up to depth=10).
+Use review_id for each item to dedupe on your side.
+If reviews_count is ~209 (as expected) and you want to import all reviews
+
+Round up to the nearest multiple of 10 for depth (209 → 210) and submit a full-pull task. Example POST (cURL):
+# bash
+curl --location --request POST "https://api.dataforseo.com/v3/business_data/google/reviews/task_post" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "place_id": "ChIJcakwmpjFyIARBtuYd51dmG0",
+      "location_name": "Las Vegas,Nevada,United States",
+      "language_name": "English",
+      "depth": 210,
+      "sort_by": "newest",
+      "tag": "vegas_jeep_fullpull_2025-09-26"
+    }
+  ]'
+Then GET the returned task id when it finishes (or use Tasks Ready / postback).
+Best-practice probe + second-pull pattern (summary)
+
+Probe: depth=10, sort_by=newest → get reviews_count + newest review_ids.
+Decide: if reviews_count > stored_count → submit full-pull with depth rounded to multiple of 10 (in this case 210).
+Dedupe/merge: use review_id as canonical key so you do not insert duplicates.
+For incremental updates: run probe (depth=10) frequently and only import new review_ids.
+Common reasons tasks stay in queue or results don’t reach you
+
+Postback/pingback endpoint timed out (must respond quickly, <10s) or returned non-2xx → DataForSEO retries then moves the task to Tasks Ready.
+Your server blocked/filtered DataForSEO IPs or required auth headers that prevented receiving the postback.
+Account/billing or rate-limit issues causing longer queue times. Check app dashboard for balances/limits.
+You polled too fast or mixed POST with too many tasks in one request (max 100 tasks per POST).
+Incorrect handling of gzip-compressed body from postback → your webhook may have rejected it.
+Webhook / postback handling — minimal robust webhook example
+
+Accept gzip body, immediately return 200 OK, then process content in background. Example (Flask-like pseudocode):
+# python
+from flask import Flask, request, Response
+import gzip
+import threading
+
+app = Flask(__name__)
+
+def process_postback(body_bytes):
+    # decompress and parse JSON then persist
+    data = gzip.decompress(body_bytes).decode('utf-8')
+    # parse/save data (implement)
+    save_postback_json(data)
+
+@app.route("/my_postback", methods=["POST"])
+def my_postback():
+    body = request.get_data()  # raw bytes
+    # immediately ack
+    threading.Thread(target=process_postback, args=(body,)).start()
+    return Response(status=200)
+Important: return 200 quickly; handle gzip decompress and parsing asynchronously.
+If your probe completed but you see fewer reviews than expected
+
+Open the check_url included in the task result in Incognito to confirm which reviews Google shows for the given location/language.
+Ensure place_id matches the listing you expect (sometimes listings are duplicates or have multiple place_ids).
+Ensure depth in full pull is sufficiently large and rounded up to multiples of 10.
+If the task remains In Queue too long (> ~10–15 minutes)
+
+Check Tasks Ready; poll task_get; and check your account dashboard for usage/balance.
+If still unresolved, open an in-app chat or contact DataForSEO support and provide:
+Your account login (or email),
+Task ID: 09260629-1140-0298-0000-94c1384ab358,
+The probe POST payload you sent,
+Timestamps (you already included them — good).
+Support can inspect internal logs and queue state.
+What I can do next for you
+
+If you paste the task_get response (full JSON) for task id 09260629-1140-0298-0000-94c1384ab358 once it’s ready, I’ll analyze the response and point out any parsing/import issues.
+If you want, I can draft the exact full-pull POST for depth=210 and a small script to poll until the result is ready and then ingest with dedupe. Tell me if you want cURL, Python, or Node.js.
+References
+
+Reviews POST docs: https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+Reviews GET docs: https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+Tasks Ready docs: https://docs.dataforseo.com/v3/business_data/google/reviews/tasks_ready/?bash
+If this turns out to be account-specific (queue/backlog, limits, billing) or you want the DataForSEO team to inspect logs for the task id I listed above, please contact support via the in-app chat or your Customer Success Manager. You can also email info@dataforseo.com. For custom solutions, pricing, or refunds contact anna.chernishenko@dataforseo.com.
+
+Would you like me to:
+
+build the full-pull POST + polling script now (Python or bash), or
+analyze the task_get JSON once it’s available (paste it here)?
