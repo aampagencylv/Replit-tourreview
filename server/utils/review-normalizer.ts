@@ -10,7 +10,7 @@ const normalizedReviewSchema = z.object({
   reviewerAvatar: z.string().url().nullable(),
   rating: z.number().int().min(1).max(5),
   reviewText: z.string(),
-  reviewDate: z.date(),
+  reviewDate: z.date().refine(d => !isNaN(d.getTime()), 'Invalid reviewDate'),
   sourceUrl: z.string().url().nullable(),
   isApproved: z.boolean(),
   isPublished: z.boolean(),
@@ -67,8 +67,16 @@ export function normalizeReview(
                         `${rawReview.profile_name || rawReview.reviewer_name}_${rawReview.timestamp}` ||
                         `generated_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
-  // Parse review date
-  const reviewDate = rawReview.timestamp ? new Date(rawReview.timestamp) : new Date();
+  // Parse review date with fallback for invalid dates
+  let reviewDate: Date;
+  try {
+    reviewDate = rawReview.timestamp ? new Date(rawReview.timestamp) : new Date();
+    if (isNaN(reviewDate.getTime())) {
+      reviewDate = new Date(); // Fallback to current date for invalid timestamps
+    }
+  } catch {
+    reviewDate = new Date(); // Fallback for any parsing errors
+  }
 
   // Determine sentiment based on rating
   const sentiment = normalizedRating >= 4 ? 'positive' : 
