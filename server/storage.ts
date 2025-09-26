@@ -388,25 +388,29 @@ export class DatabaseStorage implements IStorage {
       .limit(limit);
   }
 
-  // Additional methods required by IStorage interface (stubs for now)
+  // Review Widget methods
   async getReviewWidget(id: string): Promise<ReviewWidget | undefined> {
-    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+    const result = await this.db.select().from(reviewWidgets).where(eq(reviewWidgets.id, id)).limit(1);
+    return result[0];
   }
 
   async getReviewWidgetsByBusiness(businessId: string): Promise<ReviewWidget[]> {
-    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+    return await this.db.select().from(reviewWidgets).where(eq(reviewWidgets.businessId, businessId));
   }
 
   async createReviewWidget(widget: InsertReviewWidget): Promise<ReviewWidget> {
-    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+    const result = await this.db.insert(reviewWidgets).values(widget).returning();
+    return result[0];
   }
 
   async updateReviewWidget(id: string, updates: Partial<ReviewWidget>): Promise<ReviewWidget | undefined> {
-    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+    const result = await this.db.update(reviewWidgets).set(updates).where(eq(reviewWidgets.id, id)).returning();
+    return result[0];
   }
 
   async deleteReviewWidget(id: string): Promise<boolean> {
-    throw new Error("ReviewWidget methods not implemented in DatabaseStorage yet");
+    const result = await this.db.delete(reviewWidgets).where(eq(reviewWidgets.id, id)).returning();
+    return result.length > 0;
   }
 
   async getReviewSyncJob(id: string): Promise<ReviewSyncJob | undefined> {
@@ -432,32 +436,56 @@ export class DatabaseStorage implements IStorage {
     return result[0];
   }
 
+  // Google OAuth Token methods
   async getGoogleOAuthToken(businessId: string): Promise<GoogleOAuthToken | undefined> {
-    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+    const result = await this.db.select().from(googleOAuthTokens).where(eq(googleOAuthTokens.businessId, businessId)).limit(1);
+    return result[0];
   }
 
   async createGoogleOAuthToken(token: InsertGoogleOAuthToken): Promise<GoogleOAuthToken> {
-    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+    const result = await this.db.insert(googleOAuthTokens).values(token).returning();
+    return result[0];
   }
 
   async updateGoogleOAuthToken(businessId: string, updates: Partial<GoogleOAuthToken>): Promise<GoogleOAuthToken | undefined> {
-    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+    const result = await this.db.update(googleOAuthTokens).set(updates).where(eq(googleOAuthTokens.businessId, businessId)).returning();
+    return result[0];
   }
 
   async deleteGoogleOAuthToken(businessId: string): Promise<boolean> {
-    throw new Error("GoogleOAuthToken methods not implemented in DatabaseStorage yet");
+    const result = await this.db.delete(googleOAuthTokens).where(eq(googleOAuthTokens.businessId, businessId)).returning();
+    return result.length > 0;
   }
 
+  // OAuth state methods (in-memory for temporary OAuth states)
+  private oauthStates = new Map<string, { businessId: string; timestamp: number; nonce: string }>();
+
   async storeOAuthState(state: string, businessId: string, nonce: string): Promise<void> {
-    throw new Error("OAuth state methods not implemented in DatabaseStorage yet");
+    this.oauthStates.set(state, { businessId, timestamp: Date.now(), nonce });
   }
 
   async verifyAndConsumeOAuthState(state: string): Promise<{ businessId: string; nonce: string } | null> {
-    throw new Error("OAuth state methods not implemented in DatabaseStorage yet");
+    const stateData = this.oauthStates.get(state);
+    if (!stateData) return null;
+    
+    // Check if state has expired (30 minutes)
+    if (Date.now() - stateData.timestamp > 30 * 60 * 1000) {
+      this.oauthStates.delete(state);
+      return null;
+    }
+    
+    // Consume state (single use)
+    this.oauthStates.delete(state);
+    return { businessId: stateData.businessId, nonce: stateData.nonce };
   }
 
   async cleanupExpiredOAuthStates(): Promise<void> {
-    throw new Error("OAuth state methods not implemented in DatabaseStorage yet");
+    const now = Date.now();
+    for (const [state, data] of this.oauthStates.entries()) {
+      if (now - data.timestamp > 30 * 60 * 1000) {
+        this.oauthStates.delete(state);
+      }
+    }
   }
 }
 
