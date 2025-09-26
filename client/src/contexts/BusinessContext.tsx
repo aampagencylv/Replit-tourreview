@@ -56,11 +56,12 @@ export function BusinessProvider({ children }: BusinessProviderProps) {
 
   // If the selected business doesn't exist and we have businesses, switch to the first one
   useEffect(() => {
-    if (allBusinesses.length > 0 && !selectedBusiness) {
+    if (allBusinesses.length > 0 && !selectedBusiness && !selectedBusinessId) {
+      // Only auto-select if there's no stored business ID at all
       const firstBusiness = allBusinesses[0];
       switchToBusiness(firstBusiness.id);
     }
-  }, [allBusinesses, selectedBusiness]);
+  }, [allBusinesses, selectedBusiness, selectedBusinessId]);
 
   const value: BusinessContextType = {
     selectedBusinessId,
