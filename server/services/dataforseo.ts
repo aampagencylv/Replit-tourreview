@@ -132,47 +132,118 @@ export class DataForSEOService {
     return 'United States'; // Fallback
   }
 
-  // ASYNC-ONLY: Start Google reviews sync - returns immediately, webhook delivers results
+  // DATAFORSEO PROBE → FULL-PULL: Official workflow as specified in their documentation
   async startGoogleReviewsSync(businessId: string, businessName: string, placeId?: string, depth: number = 50): Promise<{ jobId: string; taskId: string }> {
     try {
-      console.log(`🚀 ASYNC SYNC: Starting Google reviews task for ${businessName} (${depth} reviews)`);
+      console.log(`🚀 DATAFORSEO PROBE → FULL-PULL: Starting official workflow for ${businessName}`);
+      
+      if (!placeId) {
+        throw new Error('place_id is required for DataForSEO probe → full-pull workflow');
+      }
       
       // Get dynamic location from place_id
-      const locationName = placeId ? await this.getLocationFromPlaceId(placeId) : 'United States';
+      const locationName = await this.getLocationFromPlaceId(placeId);
       
-      // Create DataForSEO task with webhook
-      const reviewsTaskData = [{
+      // STEP 1: PROBE with depth=10 (exactly as DataForSEO specified)
+      const probeTag = `g_probe_${businessId}`;
+      const probeTaskData = [{
         place_id: placeId,
         location_name: locationName,
         language_name: "English",
-        depth: depth,
+        depth: 10, // CRITICAL: depth=10 probe as DataForSEO specified
         sort_by: "newest",
-        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+        tag: probeTag, // $tag for tracking in webhook
+        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/postback?id={$id}&tag={$tag}`
       }];
 
-      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', reviewsTaskData);
+      console.log(`🔍 STEP 1: Sending probe (depth=10) with tag: ${probeTag}`);
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', probeTaskData);
       
       if (!taskResponse.tasks?.[0]?.id) {
-        throw new Error('Failed to create Google Reviews task');
+        throw new Error('Failed to create Google probe task');
       }
 
-      const taskId = taskResponse.tasks[0].id;
+      const probeTaskId = taskResponse.tasks[0].id;
       
-      // Create sync job for tracking
+      // Create sync job for tracking probe → full-pull workflow
       const { storage } = await import('../storage');
       const syncJob = await storage.createReviewSyncJob({
         businessId,
         source: 'google',
-        dataforSeoTaskId: taskId,
-        status: 'pending',
-        requestedAt: new Date()
+        dataforSeoTaskId: probeTaskId,
+        status: 'processing', // Will be updated when probe completes
+        requestedAt: new Date(),
+        metadata: JSON.stringify({
+          approach: 'probe_fullpull',
+          phase: 'probe',
+          probeTaskId,
+          placeId,
+          businessName,
+          locationName,
+          requestedDepth: depth
+        })
       });
 
-      console.log(`✅ ASYNC: Task ${taskId} created, job ${syncJob.id} tracking - webhook will deliver results`);
-      return { jobId: syncJob.id, taskId };
+      console.log(`✅ PROBE TASK: ${probeTaskId} created, job ${syncJob.id} - webhook will trigger full-pull`);
+      return { jobId: syncJob.id, taskId: probeTaskId };
       
     } catch (error) {
-      console.error('Failed to start Google reviews sync:', error);
+      console.error('Failed to start Google probe → full-pull:', error);
+      throw error;
+    }
+  }
+
+  // DATAFORSEO WORKFLOW: Continue to full-pull after probe completes (called by webhook)
+  async continueGoogleFullPull(syncJob: any, probeResult: any): Promise<void> {
+    try {
+      const metadata = JSON.parse(syncJob.metadata || '{}');
+      const totalReviews = probeResult.reviews_count || 0;
+      const requestedDepth = metadata.requestedDepth || 50;
+      
+      // Calculate optimal depth (DataForSEO billing is per 10 reviews)
+      const fullDepth = Math.min(totalReviews, requestedDepth);
+      const roundedDepth = Math.ceil(fullDepth / 10) * 10; // Round up to billing unit
+      
+      console.log(`📊 PROBE RESULT: Found ${totalReviews} total reviews, pulling ${roundedDepth} (rounded for billing)`);
+      
+      // STEP 2: FULL-PULL with calculated depth (exactly as DataForSEO specified)
+      const fullPullTag = `g_fullpull_${syncJob.businessId}`;
+      const fullPullTaskData = [{
+        place_id: metadata.placeId,
+        location_name: metadata.locationName,
+        language_name: "English",
+        depth: roundedDepth, // Calculated from probe result
+        sort_by: "newest",
+        tag: fullPullTag, // $tag for tracking in webhook
+        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/postback?id={$id}&tag={$tag}`
+      }];
+
+      console.log(`⚡ STEP 2: Sending full-pull (depth=${roundedDepth}) with tag: ${fullPullTag}`);
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', fullPullTaskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        throw new Error('Failed to create Google full-pull task');
+      }
+
+      const fullPullTaskId = taskResponse.tasks[0].id;
+      
+      // Update sync job with full-pull task ID and metadata
+      const { storage } = await import('../storage');
+      await storage.updateReviewSyncJob(syncJob.id, {
+        dataforSeoTaskId: fullPullTaskId, // Update to track full-pull task
+        metadata: JSON.stringify({
+          ...metadata,
+          phase: 'fullpull',
+          fullPullTaskId,
+          totalReviewsFound: totalReviews,
+          pullDepth: roundedDepth
+        })
+      });
+
+      console.log(`✅ FULL-PULL TASK: ${fullPullTaskId} created - webhook will deliver all ${roundedDepth} reviews`);
+      
+    } catch (error) {
+      console.error('Failed to continue Google full-pull:', error);
       throw error;
     }
   }

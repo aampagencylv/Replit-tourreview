@@ -2029,12 +2029,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (probeMatch) {
           reviewSource = probeMatch[1] === 'ta' ? 'tripadvisor' : 'google';
           businessId = probeMatch[2];
+          
+          // DATAFORSEO PROBE → FULL-PULL: Handle probe completion
+          if (reviewSource === 'google') {
+            try {
+              const probeResult = results[0] || {};
+              console.log(`🔍 GOOGLE PROBE WEBHOOK: ${taskId} found ${probeResult.reviews_count || 0} total reviews`);
+              const syncJobs = await storage.getReviewSyncJobs();
+              const syncJob = syncJobs.find(job => job.dataforSeoTaskId === taskId);
+              
+              if (syncJob && syncJob.metadata) {
+                const metadata = JSON.parse(syncJob.metadata);
+                if (metadata.approach === 'probe_fullpull' && metadata.phase === 'probe') {
+                  await dataForSEOService.continueGoogleFullPull(syncJob, probeResult);
+                  console.log(`✅ Google probe webhook processed, full-pull started`);
+                  continue; // Skip normal processing for probe tasks
+                }
+              }
+            } catch (probeError) {
+              console.error(`❌ Failed to process Google probe webhook:`, probeError);
+            }
+          }
         }
       } else if (taskTag?.includes('_fullpull_')) {
         const fullMatch = taskTag.match(/([^_]+)_fullpull_(.+)$/);
         if (fullMatch) {
           reviewSource = fullMatch[1] === 'ta' ? 'tripadvisor' : 'google';
           businessId = fullMatch[2];
+          console.log(`⚡ FULL-PULL WEBHOOK: Processing ${reviewSource} reviews for business ${businessId}`);
         }
       }
       
