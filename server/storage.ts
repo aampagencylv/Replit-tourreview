@@ -427,7 +427,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createReviewSyncJob(insertJob: InsertReviewSyncJob): Promise<ReviewSyncJob> {
-    const result = await this.db.insert(reviewSyncJobs).values(insertJob).returning();
+    // Use upsert to handle duplicate DataForSEO task IDs gracefully
+    const result = await this.db.insert(reviewSyncJobs).values(insertJob)
+      .onConflictDoUpdate({
+        target: [reviewSyncJobs.source, reviewSyncJobs.dataforSeoTaskId],
+        set: {
+          status: insertJob.status || 'pending',
+          updatedAt: new Date(),
+          // Update other relevant fields if provided
+          ...(insertJob.taskDepth && { taskDepth: insertJob.taskDepth }),
+          ...(insertJob.metadata && { metadata: insertJob.metadata }),
+        }
+      })
+      .returning();
     return result[0];
   }
 
@@ -987,12 +999,16 @@ export class MemStorage implements IStorage {
       startedAt: insertJob.startedAt ?? null,
       completedAt: insertJob.completedAt ?? null,
       nextSyncAt: insertJob.nextSyncAt ?? null,
+      requestedAt: insertJob.requestedAt ?? null,
       taskDepth: insertJob.taskDepth ?? null,
       maxPollingMinutes: insertJob.maxPollingMinutes ?? null,
-      dataforSeoTaskId: null,
+      dataforSeoTaskId: insertJob.dataforSeoTaskId ?? null,
       pollingStartedAt: null,
       lastPolledAt: null,
+      processedAt: null,
+      metadata: insertJob.metadata ?? null,
       createdAt: new Date(),
+      updatedAt: new Date(),
     };
     this.reviewSyncJobs.set(id, job);
     return job;

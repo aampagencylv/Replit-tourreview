@@ -172,6 +172,7 @@ export const reviewSyncJobs = pgTable("review_sync_jobs", {
   nextSyncAt: timestamp("next_sync_at"), // For automatic syncing
   requestedAt: timestamp("requested_at"), // When sync was requested  
   createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
   // Async job tracking fields for DataForSEO integration
   dataforSeoTaskId: varchar("dataforseo_task_id"), // Track external DataForSEO task ID
   taskDepth: integer("task_depth").default(50), // Track depth of DataForSEO request
@@ -260,6 +261,7 @@ export const insertReviewWidgetSchema = createInsertSchema(reviewWidgets).omit({
 export const insertReviewSyncJobSchema = createInsertSchema(reviewSyncJobs).omit({
   id: true,
   createdAt: true,
+  updatedAt: true,
   pollingStartedAt: true,
   lastPolledAt: true,
   processedAt: true

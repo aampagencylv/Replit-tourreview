@@ -1,0 +1,411 @@
+Below is a ready-to-deploy Python script that implements a safe probe → full-pull workflow for the DataForSEO Business Data Google Reviews endpoint. It includes:
+
+Probe (depth=10) to get reviews_count
+Compute rounded full depth and submit full pull
+Polling with exponential backoff + jitter and proper status handling
+Optional chunked mode (in case full single-task is not desired)
+Deduplication by review_id
+Logging and retries
+A simple SQLite DB hook implementation you can replace with your own persistence
+Optional postback/pingback support (the script polls by default)
+Helpful comments and configuration at the top
+Before running:
+
+Install dependencies: pip install requests
+Fill in YOUR_LOGIN / YOUR_PASSWORD
+Make sure your account has sufficient balance/quotas
+If using postback_url, ensure your webhook accepts gzip and returns HTTP 200 within 10s
+(Code block follows — save as dataforseo_google_reviews.py and run)
+
+# python
+"""
+DataForSEO Google Reviews: Probe -> Full Pull script with logging, retry/backoff and DB hooks.
+
+Features:
+- Probe (depth=10) to find reviews_count
+- Compute rounded depth (per 10) and submit full pull
+- Poll until ready (exponential backoff + jitter)
+- Deduplicate by review_id and persist to SQLite (example)
+- Optional chunked mode (use_chunked=True)
+- Optional postback_url/pingback_url usage (when postback used, the script still polls as fallback)
+- Tasks Ready fallback (if postback failed and DataForSEO moved to tasks_ready)
+
+Adjust CONFIG below to your needs.
+"""
+
+import time
+import math
+import random
+import logging
+import sqlite3
+import gzip
+import json
+from typing import Dict, List, Optional
+import requests
+from requests.auth import HTTPBasicAuth
+
+# --------------------
+# CONFIG
+# --------------------
+LOGIN = "YOUR_LOGIN"
+PASSWORD = "YOUR_PASSWORD"
+
+PLACE_ID = "ChIJcakwmpjFyIARBtuYd51dmG0"
+LOCATION_NAME = "Las Vegas, Nevada, United States"
+LANGUAGE_NAME = "English"
+
+# Choose mode: 'full' or 'chunked'
+MODE = "full"  # or "chunked"
+
+# If MODE == "chunked", set CHUNK_SIZE (will be rounded up to multiple of 10)
+CHUNK_SIZE = 100
+
+# If you prefer DataForSEO to push results, set POSTBACK_URL (must accept gzip and return 200 <10s)
+# You can use $id and $tag substitution variables.
+POSTBACK_URL = None  # e.g. "https://yourdomain.com/postback?id=$id&tag=$tag"
+# Alternatively use PINGBACK_URL for lightweight GET notifications (good for debugging)
+PINGBACK_URL = None  # e.g. "https://yourdomain.com/ping?id=$id&tag=$tag"
+
+# Networking / retry params
+MAX_CREATE_RETRIES = 3
+CREATE_RETRY_BACKOFF = 2.0  # base seconds
+POLL_TIMEOUT = 900  # seconds to wait for a large task
+POLL_INTERVAL_INITIAL = 1.5  # seconds
+POLL_INTERVAL_MAX = 10.0  # seconds
+POLL_JITTER = 0.5  # seconds
+
+# DB config (SQLite file used in example). Replace save_review() with your own DB.
+SQLITE_DB = "dataforseo_reviews.db"
+
+# API endpoints
+POST_URL = "https://api.dataforseo.com/v3/business_data/google/reviews/task_post"
+GET_URL = "https://api.dataforseo.com/v3/business_data/google/reviews/task_get/{}"
+TASKS_READY_URL = "https://api.dataforseo.com/v3/business_data/google/reviews/tasks_ready"
+
+# Logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger("dataforseo-reviews")
+
+# --------------------
+# DB helpers (simple SQLite example)
+# --------------------
+def init_db(db_path: str = SQLITE_DB):
+    conn = sqlite3.connect(db_path, check_same_thread=False)
+    cur = conn.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS reviews (
+            review_id TEXT PRIMARY KEY,
+            place_id TEXT,
+            payload_json TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.commit()
+    return conn
+
+DB_CONN = init_db()
+
+def save_review_sqlite(review_id: str, place_id: str, payload: Dict):
+    """
+    Save a review as JSON. Replace with your own DB logic as needed.
+    This function will ignore duplicates due to PRIMARY KEY.
+    """
+    cur = DB_CONN.cursor()
+    try:
+        cur.execute(
+            "INSERT INTO reviews (review_id, place_id, payload_json) VALUES (?, ?, ?)",
+            (review_id, place_id, json.dumps(payload))
+        )
+        DB_CONN.commit()
+        return True
+    except sqlite3.IntegrityError:
+        # already exists
+        return False
+
+def load_existing_review_ids(place_id: str) -> set:
+    cur = DB_CONN.cursor()
+    cur.execute("SELECT review_id FROM reviews WHERE place_id = ?", (place_id,))
+    return set(r[0] for r in cur.fetchall())
+
+# --------------------
+# HTTP helpers
+# --------------------
+AUTH = HTTPBasicAuth(LOGIN, PASSWORD)
+SESSION = requests.Session()
+SESSION.auth = AUTH
+SESSION.headers.update({"Content-Type": "application/json"})
+
+def create_task(payload_obj: Dict) -> Dict:
+    """
+    Create a task (wrap single task in array per API).
+    Retries on transient network errors.
+    Returns JSON response.
+    """
+    last_exc = None
+    for attempt in range(1, MAX_CREATE_RETRIES + 1):
+        try:
+            resp = SESSION.post(POST_URL, json=[payload_obj], timeout=60)
+            resp.raise_for_status()
+            return resp.json()
+        except Exception as e:
+            last_exc = e
+            backoff = CREATE_RETRY_BACKOFF * (2 ** (attempt - 1)) + random.random()
+            logger.warning("create_task attempt %s failed: %s. Backing off %.1fs", attempt, e, backoff)
+            time.sleep(backoff)
+    logger.error("create_task failed after %s attempts: %s", MAX_CREATE_RETRIES, last_exc)
+    raise last_exc
+
+def get_task(task_id: str) -> Dict:
+    resp = SESSION.get(GET_URL.format(task_id), timeout=60)
+    resp.raise_for_status()
+    return resp.json()
+
+def list_tasks_ready() -> Dict:
+    resp = SESSION.get(TASKS_READY_URL, timeout=60)
+    resp.raise_for_status()
+    return resp.json()
+
+# --------------------
+# Task wait/poll logic
+# --------------------
+def wait_for_task(task_id: str, timeout: int = POLL_TIMEOUT) -> Dict:
+    """
+    Poll task_get until status_code == 20000 or error. Exponential backoff with jitter.
+    """
+    start = time.time()
+    attempt = 0
+    interval = POLL_INTERVAL_INITIAL
+
+    while True:
+        attempt += 1
+        try:
+            res = get_task(task_id)
+            task = res.get("tasks", [{}])[0]
+            status_code = task.get("status_code", 0)
+            if status_code == 20000:
+                logger.info("Task %s ready (attempt %d)", task_id, attempt)
+                return task
+            elif 10000 < status_code < 40000:
+                # still processing states (e.g., 20100 created, 40602 in queue)
+                logger.debug("Task %s status %s (attempt %d)", task_id, status_code, attempt)
+            else:
+                # error
+                logger.error("Task %s returned error status: %s - %s", task_id, status_code, task.get("status_message"))
+                raise RuntimeError(f"Task error: {task.get('status_message')}")
+        except Exception as e:
+            logger.warning("Polling attempt %d for task %s failed: %s", attempt, task_id, e)
+
+        elapsed = time.time() - start
+        if elapsed > timeout:
+            logger.error("Timeout waiting for task %s after %.1f seconds", task_id, elapsed)
+            raise TimeoutError(f"Task {task_id} not ready after {timeout} seconds")
+
+        # backoff
+        jitter = random.random() * POLL_JITTER
+        sleep_for = min(interval + jitter, POLL_INTERVAL_MAX)
+        logger.debug("Sleeping %.2fs before next poll for task %s", sleep_for, task_id)
+        time.sleep(sleep_for)
+        # exponential growth
+        interval = min(interval * 1.8, POLL_INTERVAL_MAX)
+
+# --------------------
+# Processing & dedupe
+# --------------------
+def process_result_items(items: List[Dict], place_id: str, existing_ids: set) -> int:
+    """
+    Persist unique reviews. Returns number of new reviews saved.
+    """
+    added = 0
+    for it in items:
+        rid = it.get("review_id") or it.get("reviewId")  # multiple naming variants
+        if not rid:
+            # If no review_id present, fallback to hash of text+timestamp (not ideal)
+            rid = None
+        if not rid:
+            continue
+        if rid in existing_ids:
+            continue
+        saved = save_review_sqlite(rid, place_id, it)
+        if saved:
+            existing_ids.add(rid)
+            added += 1
+    return added
+
+# --------------------
+# Probe -> Full Pull / Chunked flow
+# --------------------
+def run_probe(place_id: str, location_name: str, language_name: str) -> Dict:
+    payload = {
+        "place_id": place_id,
+        "location_name": location_name,
+        "language_name": language_name,
+        "depth": 10,
+        "sort_by": "newest",
+        "tag": "probe_auto"
+    }
+    if PINGBACK_URL:
+        payload["pingback_url"] = PINGBACK_URL
+    if POSTBACK_URL:
+        payload["postback_url"] = POSTBACK_URL
+    logger.info("Submitting probe task for place_id=%s", place_id)
+    resp = create_task(payload)
+    task = resp["tasks"][0]
+    task_id = task["id"]
+    task_done = wait_for_task(task_id, timeout=120)
+    return task_done
+
+def run_full_pull(place_id: str, location_name: str, language_name: str, depth: int):
+    payload = {
+        "place_id": place_id,
+        "location_name": location_name,
+        "language_name": language_name,
+        "depth": depth,
+        "sort_by": "newest",
+        "tag": "fullpull_auto"
+    }
+    if PINGBACK_URL:
+        payload["pingback_url"] = PINGBACK_URL
+    if POSTBACK_URL:
+        payload["postback_url"] = POSTBACK_URL
+
+    logger.info("Submitting full-pull with depth=%d for place_id=%s", depth, place_id)
+    resp = create_task(payload)
+    task = resp["tasks"][0]
+    task_id = task["id"]
+
+    try:
+        task_done = wait_for_task(task_id, timeout=POLL_TIMEOUT)
+    except TimeoutError:
+        # attempt to fetch from tasks_ready
+        logger.warning("Full-pull timed out waiting; checking tasks_ready for task %s", task_id)
+        ready = list_tasks_ready()
+        # try to find the task in tasks_ready
+        for t in ready.get("tasks", []):
+            if t.get("id") == task_id:
+                logger.info("Found task %s in tasks_ready; fetching via task_get", task_id)
+                task_done = get_task(task_id)["tasks"][0]
+                break
+        else:
+            raise
+
+    # process result items
+    results = task_done.get("result", [])
+    if not results:
+        logger.warning("Task returned no result array")
+        return 0
+
+    items = results[0].get("items", [])
+    existing = load_existing_review_ids(place_id)
+    new_added = process_result_items(items, place_id, existing)
+    logger.info("Full-pull saved %d new reviews (items returned=%d)", new_added, len(items))
+    return new_added
+
+def run_chunked_pull(place_id: str, location_name: str, language_name: str, chunk_size: int):
+    """
+    Since Google reviews endpoint does not support offset, we request repeated chunks and dedupe by review_id.
+    Stop when we've collected reviews_count or when consecutive chunks add zero new items.
+    """
+    probe_task = run_probe(place_id, location_name, language_name)
+    total_reviews = probe_task.get("result", [{}])[0].get("reviews_count", 0)
+    logger.info("Chunked mode: total reviews reported=%d", total_reviews)
+    chunk_size = int(math.ceil(chunk_size / 10.0) * 10)
+
+    existing = load_existing_review_ids(place_id)
+    collected_count = len(existing)
+    no_new_in_row = 0
+    max_no_new = 2
+
+    while collected_count < total_reviews and no_new_in_row < max_no_new:
+        payload = {
+            "place_id": place_id,
+            "location_name": location_name,
+            "language_name": language_name,
+            "depth": chunk_size,
+            "sort_by": "newest",
+            "tag": f"chunk_{chunk_size}"
+        }
+        if PINGBACK_URL:
+            payload["pingback_url"] = PINGBACK_URL
+        if POSTBACK_URL:
+            payload["postback_url"] = POSTBACK_URL
+
+        resp = create_task(payload)
+        task_id = resp["tasks"][0]["id"]
+        try:
+            task_done = wait_for_task(task_id, timeout=POLL_TIMEOUT)
+        except TimeoutError:
+            logger.warning("Chunk task %s timed out; checking tasks_ready", task_id)
+            ready = list_tasks_ready()
+            for t in ready.get("tasks", []):
+                if t.get("id") == task_id:
+                    logger.info("Found chunk task %s in tasks_ready", task_id)
+                    task_done = get_task(task_id)["tasks"][0]
+                    break
+            else:
+                logger.error("Chunk task %s not found in tasks_ready after timeout", task_id)
+                break
+
+        items = task_done.get("result", [{}])[0].get("items", [])
+        new_added = process_result_items(items, place_id, existing)
+        collected_count = len(existing)
+        logger.info("Chunk added %d new reviews; total unique=%d", new_added, collected_count)
+
+        if new_added == 0:
+            no_new_in_row += 1
+        else:
+            no_new_in_row = 0
+
+        # light pause to respect rate limits
+        time.sleep(1.0)
+
+    logger.info("Chunked pull complete. Collected unique=%d, expected approximately=%d", collected_count, total_reviews)
+    return collected_count
+
+# --------------------
+# Main entry
+# --------------------
+def main():
+    logger.info("Starting DataForSEO Google Reviews ingestion (mode=%s)", MODE)
+    # 1) Probe
+    probe_task = run_probe(PLACE_ID, LOCATION_NAME, LANGUAGE_NAME)
+    probe_result = probe_task.get("result", [{}])[0]
+    total_reviews = probe_result.get("reviews_count", 0)
+    logger.info("Probe reports reviews_count=%s", total_reviews)
+
+    # Pre-load existing ids
+    existing = load_existing_review_ids(PLACE_ID)
+    logger.info("Existing reviews in DB: %d", len(existing))
+
+    if MODE == "chunked":
+        run_chunked_pull(PLACE_ID, LOCATION_NAME, LANGUAGE_NAME, CHUNK_SIZE)
+        return
+
+    # MODE == 'full'
+    if total_reviews <= 0:
+        logger.info("No reviews found; exiting.")
+        return
+
+    full_depth = int(math.ceil(total_reviews / 10.0) * 10)
+    logger.info("Computed full_depth=%d (rounded up per 10)", full_depth)
+
+    # Safety prompt (for interactive environments you can skip check)
+    logger.info("Proceeding to full pull for %d reviews (depth=%d). This will be billed per 10 reviews.", total_reviews, full_depth)
+
+    added = run_full_pull(PLACE_ID, LOCATION_NAME, LANGUAGE_NAME, full_depth)
+    logger.info("Full pull completed. New reviews added: %d", added)
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        logger.exception("Fatal error: %s", e)
+        raise
+Notes and operational tips
+
+Use probe (depth=10) while debugging webhooks or your ingestion logic. It’s cheap and prevents accidental large billing.
+If you prefer push (postback_url), set POSTBACK_URL and ensure your endpoint:
+Accepts gzip-compressed payload
+Returns HTTP 200 within 10 seconds (best practice: respond 200 immediately and process asynchronously)
+Use $id and $tag substitution variables to correlate responses
+If postback times out, DataForSEO moves the result to Tasks Ready — the script includes tasks_ready fallback checks.
+Deduplication: we use review_id as canonical unique key. Persist review_id and updated timestamp so you can detect edits/deletions later.

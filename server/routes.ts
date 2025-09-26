@@ -2204,6 +2204,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ASYNC: Start Google reviews sync - returns immediately with HTTP 202
+  // ROBUST GOOGLE REVIEWS SYNC - Based on Python script (no webhooks needed)
+  app.post('/api/businesses/:businessId/reviews/google/sync-robust', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      const { place_id } = req.body;
+      
+      if (!place_id) {
+        return res.status(400).json({ error: 'place_id is required' });
+      }
+      
+      const business = await storage.getBusiness(businessId);
+      if (!business) {
+        return res.status(404).json({ error: 'Business not found' });
+      }
+      
+      console.log(`🚀 API: Starting ROBUST Google reviews sync for business ${businessId} with place_id: ${place_id}`);
+      
+      // Use robust synchronous method (no webhooks needed)
+      const result = await dataForSEOService.startRobustGoogleReviewsSync(businessId, place_id);
+      
+      if (result.success) {
+        res.json({ 
+          message: 'Google reviews sync completed successfully!',
+          jobId: result.jobId,
+          reviewsImported: result.reviewsImported,
+          success: true
+        });
+      } else {
+        res.status(500).json({ 
+          error: result.error || 'Failed to sync Google reviews',
+          success: false 
+        });
+      }
+    } catch (error) {
+      console.error('🚨 API: Failed to sync Google reviews:', error);
+      res.status(500).json({ error: 'Failed to start Google reviews sync' });
+    }
+  });
+
   app.post('/api/businesses/:businessId/reviews/google/sync', async (req, res) => {
     try {
       const { businessId } = req.params;
