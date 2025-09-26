@@ -122,11 +122,12 @@ export class BusinessVerificationService {
   /**
    * Extract Place ID from various Google URL formats
    */
-  private extractPlaceIdFromUrl(url: string): string | undefined {
+  public extractPlaceIdFromUrl(url: string): string | undefined {
     try {
       // Handle various Google URL formats
       const patterns = [
         /place_id[=:]([A-Za-z0-9_-]+)/,  // ?place_id=ChIJ...
+        /g\.page\/r\/([A-Za-z0-9_-]+)/,  // g.page/r/ChIJ... format
         /place\/[^\/]+\/[^\/]*@[^\/]*\/data=.*!3m1!4b1!4m[^!]*!3m[^!]*!1s([A-Za-z0-9_-]+)/,  // Maps URLs
         /maps\/place\/[^\/]+\/@[^\/]*\/data=.*!1s([A-Za-z0-9_-]+)/,  // Alternative maps format
         /cid[=:](\d+)/,  // CID format (less reliable)

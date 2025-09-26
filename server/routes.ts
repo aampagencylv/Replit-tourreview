@@ -67,6 +67,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/businesses', async (req, res) => {
     try {
       const businessData = insertBusinessSchema.parse(req.body);
+      
+      // AUTO-EXTRACT PLACE_ID: If Google Review URL is provided during creation, extract place_id automatically
+      if (businessData.googleReviewUrl && businessData.googleReviewUrl.trim()) {
+        try {
+          console.log(`🔍 Auto-extracting place_id during business creation from: ${businessData.googleReviewUrl}`);
+          
+          const { BusinessVerificationService } = await import('./services/business-verification.js');
+          const businessVerifier = new BusinessVerificationService();
+          const extractedPlaceId = businessVerifier.extractPlaceIdFromUrl(businessData.googleReviewUrl);
+          
+          if (extractedPlaceId) {
+            console.log(`✅ Extracted place_id during creation: ${extractedPlaceId}`);
+            businessData.placeId = extractedPlaceId;
+            
+            // Verify the place_id is valid by getting business details
+            const googlePlaces = await import('./services/google-places.js');
+            const businessDetails = await googlePlaces.googlePlacesService.getPlaceDetails(extractedPlaceId);
+            
+            if (businessDetails) {
+              console.log(`✅ Verified business during creation: ${businessDetails.name} (${businessDetails.totalReviews} reviews)`);
+              // Update review count if available
+              if (businessDetails.totalReviews) {
+                businessData.googleReviewCount = businessDetails.totalReviews;
+              }
+            }
+          } else {
+            console.log(`⚠️ Could not extract place_id from URL during creation: ${businessData.googleReviewUrl}`);
+          }
+        } catch (error) {
+          console.log(`⚠️ Error during place_id extraction in creation:`, error);
+          // Continue with creation even if place_id extraction fails
+        }
+      }
+      
       const business = await storage.createBusiness(businessData);
       res.json(business);
     } catch (error: any) {
@@ -99,6 +133,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
       for (const field of allowedFields) {
         if (field in updates) {
           updateData[field] = updates[field];
+        }
+      }
+
+      // AUTO-EXTRACT PLACE_ID: If Google Review URL is being updated, extract place_id automatically
+      if (updates.googleReviewUrl && updates.googleReviewUrl.trim()) {
+        try {
+          console.log(`🔍 Auto-extracting place_id from Google Review URL: ${updates.googleReviewUrl}`);
+          
+          const { BusinessVerificationService } = await import('./services/business-verification.js');
+          const businessVerifier = new BusinessVerificationService();
+          const extractedPlaceId = businessVerifier.extractPlaceIdFromUrl(updates.googleReviewUrl);
+          
+          if (extractedPlaceId) {
+            console.log(`✅ Extracted place_id: ${extractedPlaceId}`);
+            updateData.placeId = extractedPlaceId;
+            
+            // Verify the place_id is valid by getting business details
+            const googlePlaces = await import('./services/google-places.js');
+            const businessDetails = await googlePlaces.googlePlacesService.getPlaceDetails(extractedPlaceId);
+            
+            if (businessDetails) {
+              console.log(`✅ Verified business: ${businessDetails.name} (${businessDetails.totalReviews} reviews)`);
+              // Update review count if available
+              if (businessDetails.totalReviews) {
+                updateData.googleReviewCount = businessDetails.totalReviews;
+              }
+            }
+          } else {
+            console.log(`⚠️ Could not extract place_id from URL: ${updates.googleReviewUrl}`);
+          }
+        } catch (error) {
+          console.log(`⚠️ Error during place_id extraction:`, error);
+          // Continue with update even if place_id extraction fails
         }
       }
       
