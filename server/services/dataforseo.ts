@@ -628,7 +628,8 @@ export class DataForSEOService {
       // Step 3: Check if full pull needed (exactly as DataForSEO docs specify)
       console.log(`📊 Step 3: Deciding if full pull needed...`);
       
-      const existingReviews = await storage.getExternalReviews(businessId, 'google');
+      const { storage } = await import('../storage');
+      const existingReviews = await storage.getExternalReviewsBySource(businessId, 'google');
       const savedReviewIds = new Set(existingReviews.map(r => r.sourceReviewId));
       const probeReviewIds = new Set(probeItems.map(item => item.review_id).filter(Boolean));
       
