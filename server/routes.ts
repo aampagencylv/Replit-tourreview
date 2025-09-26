@@ -805,12 +805,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
         if (source === 'google') {
           console.log('🚀 Creating Google reviews task with task ID tracking');
-          const taskResult = await dataForSEOService.createGoogleReviewsTask(
+          const taskResult = await dataForSEOService.createGoogleReviewsTaskDataForSEOOfficial(
             req.params.businessId, 
             business.name, 
             placeId,
-            'United States',
-            2000 // Target comprehensive reviews
           );
           taskIds = [taskResult.taskId];
           taskSource = taskResult.source;

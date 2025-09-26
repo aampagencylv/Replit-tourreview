@@ -1,0 +1,165 @@
+Thanks — here’s a focused, practical “probe + second-pull” pattern you can use for a specific business when you have a Google place_id. This approach minimizes wasted requests, helps you detect new reviews quickly, and reliably imports all reviews by using deduplication and depth-aware pulls.
+
+I’ll show:
+
+The concept (why it works)
+Exact request flow (probe → decide → second pull)
+cURL + Python examples for probe and second pull
+How to dedupe and merge results
+Troubleshooting tips and important constraints
+Sources: Google Reviews docs (task_post / task_get) and Help Center
+
+https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+https://dataforseo.com/help-center/collect-google-reviews
+Concept (why to use probe + second pull)
+
+Probe: a lightweight POST (depth = small, e.g., 10) using place_id and sort_by = "newest" to quickly get the latest reviews and the total reviews_count. This is fast, cheap (billing per 10 reviews) and tells you whether there are new reviews since your last import.
+Second pull: if probe shows more reviews than you have, do a follow-up pull with a larger depth (or full depth = reviews_count rounded up to the nearest 10) to retrieve all reviews you don’t have. Use review_id from each item to dedupe and avoid re-imports.
+Repeat the probe periodically to capture new reviews incrementally (rather than fetching all reviews every run).
+Flow / steps
+
+Probe (fast)
+
+POST to /v3/business_data/google/reviews/task_post with place_id, location, language, depth: 10, sort_by: "newest".
+GET the task results (task_get) and read:
+result[0].reviews_count (total number of reviews on Google)
+result[0].items -> each item includes review_id, timestamp, review_text, profile_name, etc.
+Decide:
+
+If reviews_count <= (reviews you already stored) → no further action.
+If reviews_count > stored_count OR you detect new review_id(s) → do second pull.
+Second pull (full / batched)
+
+Option A (single-call full fetch): set depth = reviews_count rounded up to a multiple of 10 (billing note: charged per 10 reviews). POST with place_id and that depth to fetch all reviews in one response (max depth supported up to API limit).
+Option B (batched fetch for large totals or rate-limit control): request in chunks by increasing depth (e.g., 50 → 100 → 200) and dedupe client-side by review_id. The API does not have an offset parameter; you rely on dedupe to combine overlapping batches (fetching newest first helps avoid missing new items). For very large accounts, you can also fetch using sort_by = "newest" repeatedly and stop when no new review_ids are returned.
+Import/merge on your side:
+
+Use review_id to uniquely identify reviews and avoid duplicates.
+Use timestamp to detect ordering and detect missing older reviews if needed.
+Persist the highest timestamp or a set of known review_ids for incremental updates.
+Example: Probe (cURL)
+
+# bash
+login="YOUR_LOGIN"
+password="YOUR_PASSWORD"
+cred="$(printf ${login}:${password} | base64)"
+
+curl --location --request POST "https://api.dataforseo.com/v3/business_data/google/reviews/task_post" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "place_id": "REPLACE_WITH_PLACE_ID",
+      "location_name": "New York,United States",
+      "language_name": "English",
+      "depth": 10,
+      "sort_by": "newest"
+    }
+  ]'
+Example: Get probe results (cURL)
+
+# bash - replace TASK_ID from POST response
+curl --location --request GET "https://api.dataforseo.com/v3/business_data/google/reviews/task_get/TASK_ID" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json"
+Example: Probe + Second pull (Python) with dedupe
+
+# python
+import requests
+from requests.auth import HTTPBasicAuth
+import math
+
+LOGIN = "YOUR_LOGIN"
+PASS = "YOUR_PASSWORD"
+AUTH = HTTPBasicAuth(LOGIN, PASS)
+
+PLACE_ID = "REPLACE_WITH_PLACE_ID"
+LOCATION = "New York,United States"
+LANG = "English"
+
+def create_task(payload):
+    url = "https://api.dataforseo.com/v3/business_data/google/reviews/task_post"
+    r = requests.post(url, json=payload, auth=AUTH)
+    r.raise_for_status()
+    return r.json()
+
+def get_task(task_id):
+    url = f"https://api.dataforseo.com/v3/business_data/google/reviews/task_get/{task_id}"
+    r = requests.get(url, auth=AUTH)
+    r.raise_for_status()
+    return r.json()
+
+# 1) Probe: fetch the newest 10
+probe_payload = [{
+    "place_id": PLACE_ID,
+    "location_name": LOCATION,
+    "language_name": LANG,
+    "depth": 10,
+    "sort_by": "newest"
+}]
+probe_resp = create_task(probe_payload)
+probe_task_id = probe_resp["tasks"][0]["id"]
+
+# (Optionally poll until ready or use Tasks Ready / postbacks)
+probe_result = get_task(probe_task_id)
+res = probe_result["tasks"][0]["result"][0]
+total_reviews = res.get("reviews_count", 0)
+items = res.get("items", [])
+
+# Extract review_ids from probe
+probe_review_ids = {it.get("review_id") for it in items if it.get("review_id")}
+
+# Get saved review ids from your DB (pseudo)
+saved_review_ids = load_saved_review_ids_for_place(PLACE_ID)  # implement this
+
+# 2) Decide whether to pull more
+if total_reviews > len(saved_review_ids):
+    # full fetch: set depth to total_reviews rounded up to nearest 10
+    depth = int(math.ceil(total_reviews / 10.0) * 10)
+    full_payload = [{
+        "place_id": PLACE_ID,
+        "location_name": LOCATION,
+        "language_name": LANG,
+        "depth": depth,
+        "sort_by": "newest"
+    }]
+    full_resp = create_task(full_payload)
+    full_task_id = full_resp["tasks"][0]["id"]
+    full_result = get_task(full_task_id)
+    full_items = full_result["tasks"][0]["result"][0].get("items", [])
+    # dedupe by review_id and save new reviews
+    new_items = [it for it in full_items if it.get("review_id") not in saved_review_ids]
+    save_reviews_to_db(new_items)  # implement
+else:
+    # No full pull needed; just add any new IDs returned in probe
+    new_from_probe = [it for it in items if it.get("review_id") not in saved_review_ids]
+    if new_from_probe:
+        save_reviews_to_db(new_from_probe)
+Key implementation notes
+
+Use review_id as canonical unique identifier to dedupe imported reviews.
+Always round requested depth to the next multiple of 10 to match billing behavior and avoid surprises (the API charges per 10 reviews).
+If you only want incremental ingestion (typical case), repeatedly run the probe (depth 10) every X minutes/hours and import any new review_ids found.
+If you need full history, request depth = reviews_count (rounded) once and store review_ids, then run incremental probes going forward.
+Handling postbacks / polling
+
+If you use postback_url/pingback_url, ensure your endpoint returns quickly (< 10s) — otherwise the task will be moved to Tasks Ready and you must poll tasks_ready or task_get.
+For robust ingestion, using polling (task_get/tasks_ready) is often simpler to implement server‑side during debugging.
+Troubleshooting tips for missing reviews
+
+Verify place_id is correct and that the Google listing actually exposes a Reviews widget (use check_url from result and open in Incognito).
+If probe returns fewer items than expected, check sort_by; use "newest" to reliably detect new reviews.
+If total reviews_count is greater than the API max you can request at once (check your account limits), fetch in chunks and dedupe.
+If you see the same reviews repeatedly, ensure your dedupe uses review_id and that you persist review_ids between runs.
+Use the Sandbox GET to validate parsing logic: https://sandbox.dataforseo.com/v3/business_data/google/reviews/task_get/00000000-0000-0000-0000-000000000000
+Important constraints & billing
+
+Billing: charged per 10 reviews returned (so depth=11 billed as for 20). Round depth up to multiples of 10.
+Limits: up to 2000 POST+GET calls per minute; up to 100 tasks per POST. Contact support if you need higher limits.
+Max depth: see docs (large limit, but confirm your account & pricing).
+Would you like me to:
+
+Build the exact probe and full-pull POST body for your place_id and location_name now? (paste your place_id and preferred location_name/language), or
+Analyze a specific failing task_id/POST response you have?
+If this is account-specific (billing, limits, logs) or urgent, please use the in-app chat or contact your Customer Success Manager. You can also email info@dataforseo.com. For custom solutions, pricing or refunds, contact anna.chernishenko@dataforseo.com.

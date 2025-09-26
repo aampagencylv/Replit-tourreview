@@ -551,46 +551,33 @@ export class DataForSEOService {
     return chunks;
   }
 
-  // NEW: Create Google reviews task and return task ID for tracking
-  async createGoogleReviewsTask(
+  // EXACT DATAFORSEO METHOD: Official probe + pull as per their documentation
+  async createGoogleReviewsTaskDataForSEOOfficial(
     businessId: string, 
     businessName: string, 
-    placeId?: string, 
-    location: string = 'United States',
-    totalDesired: number = 2000
+    placeId?: string
   ): Promise<{ taskId: string; source: 'google' }> {
     try {
-      console.log(`🎆 CREATING GOOGLE TASK: Using probe-then-chunk strategy`);
+      console.log(`📊 EXACT DATAFORSEO METHOD: Following their official docs exactly`);
       
-      // Step 1: Probe with small depth to get exact reviews_count
-      console.log(`🔍 PROBE PHASE: Creating depth=10 probe to discover exact review count`);
-      
-      const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
-      const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
-      const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
-      
-      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
-        throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook-based sync in production');
+      if (!placeId) {
+        throw new Error('place_id is required for DataForSEO probe + pull method');
       }
       
-      const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
+      // Step 1: PROBE (exactly as DataForSEO docs specify)
+      console.log(`🔍 Step 1: Probe with depth=10, sort_by="newest"`);
       
-      // Create probe task using Extended Reviews endpoint
-      const probeTag = `probe:${businessId}:${Date.now()}`;
-      const probeTaskData = {
-        place_id: placeId,
-        location_name: "Las Vegas,Nevada,United States", // DataForSEO format
-        language_name: "English",
-        depth: 10, // Small probe
-        sort_by: "newest",
-        tag: probeTag,
-        postback_url: postbackUrl
-      };
+      const probePayload = [{
+        "place_id": placeId,
+        "location_name": "Las Vegas,Nevada,United States",
+        "language_name": "English", 
+        "depth": 10,
+        "sort_by": "newest"
+      }];
       
-      console.log(`🎯 Submitting probe task (tag: ${probeTag})`);
+      console.log(`📋 Probe payload:`, JSON.stringify(probePayload, null, 2));
       
-      // Use Basic Reviews endpoint (extended_reviews has field validation issues)
-      const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', [probeTaskData]);
+      const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', probePayload);
       
       if (!probeResponse.tasks || probeResponse.tasks.length === 0) {
         throw new Error('Failed to create DataForSEO probe task');
@@ -599,9 +586,103 @@ export class DataForSEOService {
       const probeTask = probeResponse.tasks[0];
       console.log(`✅ Probe task submitted: ${probeTask.id} (status: ${probeTask.status_code})`);
       
-      // Step 2: Poll probe task to get reviews_count
-      console.log(`⏳ Polling probe task for reviews_count...`);
-      let reviewsCount = 0;
+      if (probeTask.status_code !== 20100) {
+        console.log(`❌ DataForSEO probe failed with status ${probeTask.status_code}: ${probeTask.status_message}`);
+        console.log(`📋 Failed payload for DataForSEO support:`, JSON.stringify(probePayload, null, 2));
+        throw new Error(`DataForSEO probe failed: ${probeTask.status_code} - ${probeTask.status_message}`);
+      }
+      
+      // Step 2: Poll probe task (exactly as DataForSEO docs specify)
+      console.log(`⏳ Step 2: Polling probe task for results...`);
+      
+      let totalReviews = 0;
+      let probeItems: any[] = [];
+      
+      for (let attempts = 1; attempts <= 10; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        
+        const resultResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${probeTask.id}`);
+        const task = resultResponse.tasks?.[0];
+        
+        if (task?.status_code === 20000 && task?.result) {
+          const result = task.result[0];
+          totalReviews = result?.reviews_count || 0;
+          probeItems = result?.items || [];
+          console.log(`✅ Probe complete: ${totalReviews} total reviews, ${probeItems.length} in probe`);
+          break;
+        }
+        
+        if (task?.status_code && ![20000, 40601, 40602].includes(task.status_code)) {
+          console.log(`❌ Probe polling failed: ${task.status_code} - ${task.status_message}`);
+          break;
+        }
+        
+        console.log(`⏳ Probe polling attempt ${attempts}/10, status: ${task?.status_code || 'unknown'}`);
+      }
+      
+      if (totalReviews === 0) {
+        console.log(`❌ Probe failed to discover review count`);
+        return { taskId: probeTask.id, source: 'google' };
+      }
+      
+      // Step 3: Check if full pull needed (exactly as DataForSEO docs specify)
+      console.log(`📊 Step 3: Deciding if full pull needed...`);
+      
+      const existingReviews = await storage.getExternalReviews(businessId, 'google');
+      const savedReviewIds = new Set(existingReviews.map(r => r.sourceReviewId));
+      const probeReviewIds = new Set(probeItems.map(item => item.review_id).filter(Boolean));
+      
+      console.log(`📈 Analysis: ${totalReviews} total, ${savedReviewIds.size} stored, ${probeReviewIds.size} in probe`);
+      
+      // Check for new reviews
+      const newProbeReviews = Array.from(probeReviewIds).filter(id => !savedReviewIds.has(id));
+      console.log(`🆕 New review IDs detected: ${newProbeReviews.length}`);
+      
+      if (totalReviews <= savedReviewIds.size && newProbeReviews.length === 0) {
+        console.log(`✅ No full pull needed - no new reviews detected`);
+        return { taskId: probeTask.id, source: 'google' };
+      }
+      
+      // Step 4: Full pull (exactly as DataForSEO docs specify)
+      console.log(`🚀 Step 4: Full pull needed - creating full task...`);
+      
+      // Round depth to nearest 10 for billing (DataForSEO requirement)
+      const depth = Math.ceil(totalReviews / 10) * 10;
+      console.log(`📊 Calculated depth: ${totalReviews} → ${depth} (rounded to nearest 10)`);
+      
+      const fullPayload = [{
+        "place_id": placeId,
+        "location_name": "Las Vegas,Nevada,United States",
+        "language_name": "English",
+        "depth": depth,
+        "sort_by": "newest"
+      }];
+      
+      console.log(`📋 Full payload:`, JSON.stringify(fullPayload, null, 2));
+      
+      const fullResponse = await this.makeRequest('business_data/google/reviews/task_post', fullPayload);
+      
+      if (!fullResponse.tasks || fullResponse.tasks.length === 0) {
+        throw new Error('Failed to create DataForSEO full task');
+      }
+      
+      const fullTask = fullResponse.tasks[0];
+      console.log(`✅ Full task submitted: ${fullTask.id} (status: ${fullTask.status_code})`);
+      
+      if (fullTask.status_code !== 20100) {
+        console.log(`❌ DataForSEO full task failed with status ${fullTask.status_code}: ${fullTask.status_message}`);
+        console.log(`📋 Failed payload for DataForSEO support:`, JSON.stringify(fullPayload, null, 2));
+        throw new Error(`DataForSEO full task failed: ${fullTask.status_code} - ${fullTask.status_message}`);
+      }
+      
+      console.log(`🎉 EXACT DATAFORSEO METHOD COMPLETE: Task ${fullTask.id} will fetch ${depth} reviews`);
+      return { taskId: fullTask.id, source: 'google' };
+      
+    } catch (error) {
+      console.error(`💥 Error in exact DataForSEO method:`, error);
+      throw error;
+    }
+  }
       
       for (let attempts = 1; attempts <= 15; attempts++) {
         await new Promise(resolve => setTimeout(resolve, 3000)); // 3s intervals
@@ -650,7 +731,7 @@ export class DataForSEOService {
           console.log(`🔄 Using progressive chunking strategy for complete coverage`);
           // Conservative estimate that ensures we get ALL reviews
           // We'll create multiple 1000-review chunks and let webhook handler dedupe
-          reviewsCount = Math.max(totalDesired, 5000); // Ensure comprehensive coverage
+          reviewsCount = Math.max(2000, 5000); // Ensure comprehensive coverage
           console.log(`📊 Progressive strategy: Planning for ${reviewsCount} reviews with deduplication`);
         }
       }
@@ -720,7 +801,7 @@ export class DataForSEOService {
       
       // Create probe task using Extended Reviews endpoint
       const probeTag = `probe:${businessId}:${Date.now()}`;
-      const probeTaskData = {
+      const probePayloadLegacy = {
         place_id: placeId,
         location_name: "Las Vegas,Nevada,United States", // DataForSEO format
         language_name: "English",
@@ -732,8 +813,8 @@ export class DataForSEOService {
       
       console.log(`🎯 Submitting probe task (tag: ${probeTag})`);
       
-      // Use Basic Reviews endpoint (extended_reviews has field validation issues)
-      const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', [probeTaskData]);
+      // Submit probe task
+      const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', [probePayloadLegacy]);
       
       if (!probeResponse.tasks || probeResponse.tasks.length === 0) {
         throw new Error('Failed to create DataForSEO probe task');
@@ -793,7 +874,7 @@ export class DataForSEOService {
           console.log(`🔄 Using progressive chunking strategy for complete coverage`);
           // Conservative estimate that ensures we get ALL reviews
           // We'll create multiple 1000-review chunks and let webhook handler dedupe
-          reviewsCount = Math.max(totalDesired, 5000); // Ensure comprehensive coverage
+          reviewsCount = Math.max(2000, 5000); // Ensure comprehensive coverage
           console.log(`📊 Progressive strategy: Planning for ${reviewsCount} reviews with deduplication`);
         }
       }
