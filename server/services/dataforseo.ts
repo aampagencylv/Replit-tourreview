@@ -598,8 +598,8 @@ export class DataForSEOService {
       let totalReviews = 0;
       let probeItems: any[] = [];
       
-      for (let attempts = 1; attempts <= 10; attempts++) {
-        await new Promise(resolve => setTimeout(resolve, 3000));
+      for (let attempts = 1; attempts <= 15; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, 4000));
         
         const resultResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${probeTask.id}`);
         const task = resultResponse.tasks?.[0];
@@ -617,12 +617,41 @@ export class DataForSEOService {
           break;
         }
         
-        console.log(`⏳ Probe polling attempt ${attempts}/10, status: ${task?.status_code || 'unknown'}`);
+        console.log(`⏳ Probe polling attempt ${attempts}/15, status: ${task?.status_code || 'unknown'}`);
       }
       
       if (totalReviews === 0) {
-        console.log(`❌ Probe failed to discover review count`);
-        return { taskId: probeTask.id, source: 'google' };
+        console.log(`⚠️ Probe timed out, but proceeding with full pull anyway (large businesses often timeout)`);
+        console.log(`🚀 Creating full task with maximum depth for comprehensive pull...`);
+        
+        // For large businesses where probe times out, use max depth
+        const maxDepth = 1000; // DataForSEO max depth for comprehensive pull
+        const fallbackPayload = [{
+          "place_id": placeId,
+          "location_name": "Las Vegas,Nevada,United States",
+          "language_name": "English",
+          "depth": maxDepth,
+          "sort_by": "newest",
+          "postback_url": `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback`
+        }];
+        
+        console.log(`📋 Fallback payload:`, JSON.stringify(fallbackPayload, null, 2));
+        
+        const fallbackResponse = await this.makeRequest('business_data/google/reviews/task_post', fallbackPayload);
+        
+        if (!fallbackResponse.tasks || fallbackResponse.tasks.length === 0) {
+          throw new Error('Failed to create DataForSEO fallback task');
+        }
+        
+        const fallbackTask = fallbackResponse.tasks[0];
+        console.log(`✅ Fallback task submitted: ${fallbackTask.id} (status: ${fallbackTask.status_code})`);
+        
+        if (fallbackTask.status_code !== 20100) {
+          throw new Error(`DataForSEO fallback task failed: ${fallbackTask.status_code} - ${fallbackTask.status_message}`);
+        }
+        
+        console.log(`🎉 FALLBACK METHOD: Task ${fallbackTask.id} will fetch up to ${maxDepth} reviews`);
+        return { taskId: fallbackTask.id, source: 'google' };
       }
       
       // Step 3: Check if full pull needed (exactly as DataForSEO docs specify)
@@ -656,7 +685,8 @@ export class DataForSEOService {
         "location_name": "Las Vegas,Nevada,United States",
         "language_name": "English",
         "depth": depth,
-        "sort_by": "newest"
+        "sort_by": "newest",
+        "postback_url": `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback`
       }];
       
       console.log(`📋 Full payload:`, JSON.stringify(fullPayload, null, 2));
