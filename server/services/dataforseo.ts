@@ -662,7 +662,10 @@ export class DataForSEOService {
       
       const taskData = {
         ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        location_name: "Las Vegas,Nevada,United States", // DataForSEO required format
+        language_name: "English", // Required field
         depth: reviewsCount, // Set depth to exact total review count
+        sort_by: "newest", // Required field
         tag: taskTag,
         postback_url: postbackUrl
       };
@@ -802,7 +805,10 @@ export class DataForSEOService {
       
       const taskData = {
         ...(placeId ? { place_id: placeId } : { keyword: businessName }),
+        location_name: "Las Vegas,Nevada,United States", // DataForSEO required format
+        language_name: "English", // Required field
         depth: reviewsCount, // Set depth to exact total review count
+        sort_by: "newest", // Required field
         tag: taskTag,
         postback_url: postbackUrl
       };

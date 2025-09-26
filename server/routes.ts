@@ -1894,6 +1894,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const taMatch = taskTag.match(/ta:[^:]+:month:[^:]+:([^:]+)$/);
           businessId = taMatch ? taMatch[1] : null;
           reviewSource = 'tripadvisor';
+        } else if (taskTag.startsWith('probe:')) {
+          // Probe tag: probe:{businessId}:{timestamp}
+          const probeMatch = taskTag.match(/probe:([^:]+):/);
+          businessId = probeMatch ? probeMatch[1] : null;
+          reviewSource = 'google';
         } else if (taskTag.includes(':google:comprehensive')) {
           // Google comprehensive tag: business:{businessId}:google:comprehensive
           const googleCompMatch = taskTag.match(/business:([^:]+):google:comprehensive/);
