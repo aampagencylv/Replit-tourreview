@@ -1,0 +1,192 @@
+Let me quickly search our docs for the Google Reviews task_post/task_get and webhook/pingback behavior so I base the scripts on the official docs. I'll look for "google reviews task_post", "task_get", "postback gzip", "pingback". I'll fetch the most relevant pages next.
+
+Searching relevant content...
+
+Got it — below is a ready-to-run probe → full-pull workflow tailored to your place_id (ChIJcakwmpjFyIARBtuYd51dmG0), location_name (Las Vegas, Nevada, United States) and language (English). I include:
+
+cURL probe + polling + full-pull examples
+full Python script that runs probe → computes rounded depth → full-pull → dedupes by review_id
+a compact Flask webhook example for postback handling (gzip + return 200 quickly)
+important tips (postback/pingback, billing, limits, troubleshooting)
+links to the official docs I used
+Sources: Google Reviews docs (task_post / task_get) and Help Center:
+
+POST docs: https://docs.dataforseo.com/v3/business_data/google/reviews/task_post/?bash
+GET docs: https://docs.dataforseo.com/v3/business_data/google/reviews/task_get/?bash
+Help Center: https://dataforseo.com/help-center/collect-google-reviews
+Important reminders before you run
+
+If you are debugging, run a probe with depth:10 first (cheap) — do NOT run a large depth until webhook/polling is stable.
+Billing: you are charged per each 10 reviews returned (depth rounded up to nearest 10).
+Postback_url returns gzip-compressed JSON and your endpoint MUST return HTTP 200 within 10s. If not, DataForSEO moves the task to Tasks Ready and you must poll via task_get/tasks_ready.
+If you’re debugging webhook parsing, use pingback_url (simple GET) first, then call task_get.
+Probe (depth = 10) — cURL
+# bash - probe newest 10 reviews
+curl -u "YOUR_LOGIN:YOUR_PASSWORD" \
+  --location --request POST "https://api.dataforseo.com/v3/business_data/google/reviews/task_post" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "place_id": "ChIJcakwmpjFyIARBtuYd51dmG0",
+      "location_name": "Las Vegas, Nevada, United States",
+      "language_name": "English",
+      "depth": 10,
+      "sort_by": "newest",
+      "tag": "vegas_probe_1",
+      "pingback_url": "https://your-debug-url.example/pingback?id=$id&tag=$tag"
+    }
+  ]'
+Save the returned tasks[0].id (TASK_ID). Use task_get to poll results.
+Poll task until ready — cURL
+# bash - poll task_get
+curl -u "YOUR_LOGIN:YOUR_PASSWORD" \
+  "https://api.dataforseo.com/v3/business_data/google/reviews/task_get/TASK_ID"
+Check tasks[0].status_code:
+20000 = Ok (result ready) → inspect result[0].reviews_count and items
+40602 = In Queue (still processing) → wait and poll again
+=40000 → error (inspect status_message)
+
+Compute full depth
+full_depth = ceil(reviews_count / 10) * 10
+Example: if probe returns reviews_count = 879 → full_depth = 880
+Full-pull POST (rounded depth) — cURL
+# bash - full pull (rounded depth)
+curl -u "YOUR_LOGIN:YOUR_PASSWORD" \
+  --location --request POST "https://api.dataforseo.com/v3/business_data/google/reviews/task_post" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "place_id": "ChIJcakwmpjFyIARBtuYd51dmG0",
+      "location_name": "Las Vegas, Nevada, United States",
+      "language_name": "English",
+      "depth": 880,
+      "sort_by": "newest",
+      "tag": "vegas_fullpull_2025-09-26",
+      "postback_url": "https://yourdomain.example/postback?id=$id&tag=$tag"
+    }
+  ]'
+Poll with task_get as above until status_code == 20000.
+Save reviews, dedupe by review_id.
+Python: complete probe → compute → full-pull → dedupe (polling)
+# python
+import time, math, requests
+from requests.auth import HTTPBasicAuth
+
+LOGIN = "YOUR_LOGIN"
+PASS = "YOUR_PASSWORD"
+AUTH = HTTPBasicAuth(LOGIN, PASS)
+POST_URL = "https://api.dataforseo.com/v3/business_data/google/reviews/task_post"
+GET_URL = "https://api.dataforseo.com/v3/business_data/google/reviews/task_get/{}"
+
+PAYLOAD_BASE = {
+    "place_id": "ChIJcakwmpjFyIARBtuYd51dmG0",
+    "location_name": "Las Vegas, Nevada, United States",
+    "language_name": "English",
+    "sort_by": "newest"
+}
+
+def create_task(task_obj):
+    r = requests.post(POST_URL, json=[task_obj], auth=AUTH, timeout=60)
+    r.raise_for_status()
+    return r.json()
+
+def get_task(task_id):
+    r = requests.get(GET_URL.format(task_id), auth=AUTH, timeout=60)
+    r.raise_for_status()
+    return r.json()
+
+def wait_for_task(task_id, timeout=300, interval=3):
+    waited = 0
+    while waited < timeout:
+        res = get_task(task_id)
+        task = res["tasks"][0]
+        sc = task.get("status_code", 0)
+        if sc == 20000:
+            return task
+        if sc >= 40000:
+            raise Exception(f"Task failed: {task.get('status_message')}")
+        time.sleep(interval)
+        waited += interval
+    raise TimeoutError("Task did not complete in time")
+
+# 1) Probe
+probe = PAYLOAD_BASE.copy()
+probe["depth"] = 10
+probe["tag"] = "vegas_probe_auto"
+probe_resp = create_task(probe)
+probe_id = probe_resp["tasks"][0]["id"]
+probe_task = wait_for_task(probe_id)
+probe_result = probe_task["result"][0]
+total_reviews = probe_result.get("reviews_count", 0)
+print("Probe reports total reviews:", total_reviews)
+
+# 2) Full pull (rounded)
+if total_reviews <= 0:
+    print("No reviews found; nothing to pull.")
+else:
+    full_depth = int(math.ceil(total_reviews / 10.0) * 10)
+    full_payload = PAYLOAD_BASE.copy()
+    full_payload["depth"] = full_depth
+    full_payload["tag"] = "vegas_fullpull_auto"
+    # Optionally set postback_url or pingback_url. Here we poll.
+    full_resp = create_task(full_payload)
+    full_id = full_resp["tasks"][0]["id"]
+    full_task = wait_for_task(full_id, timeout=900, interval=5)
+    items = full_task["result"][0].get("items", [])
+    # Deduplicate by review_id
+    unique = {}
+    for it in items:
+        rid = it.get("review_id")
+        if rid:
+            unique[rid] = it
+    print("Collected unique reviews:", len(unique), "expected (approx):", total_reviews)
+    # TODO: persist unique values to your DB
+Postback webhook (Flask) — accept gzip + return 200 immediately
+# python (Flask)
+from flask import Flask, request, Response
+import gzip, json, threading
+
+app = Flask(__name__)
+
+def process_body(body_bytes):
+    try:
+        data = gzip.decompress(body_bytes).decode('utf-8')
+    except OSError:
+        data = body_bytes.decode('utf-8')
+    payload = json.loads(data)
+    # TODO: persist payload or enqueue for processing
+    print("Received DataForSEO postback tasks:", len(payload.get("tasks", [])))
+
+@app.route("/postback", methods=["POST"])
+def postback():
+    body = request.get_data()  # raw bytes (gzip)
+    threading.Thread(target=process_body, args=(body,)).start()
+    return Response(status=200)
+Return 200 immediately; process payload asynchronously.
+If your endpoint returns non-2xx or takes >10s, DataForSEO will move results to Tasks Ready.
+Debugging tips / common failures
+No postback received:
+Check server logs for incoming request and response code.
+Ensure endpoint is publicly reachable, valid TLS, no IP whitelisting blocking incoming requests.
+Use pingback_url (GET) first to detect completion without handling gzip.
+Postback received but parsing fails:
+Remember payload body is gzip compressed — handle gzip decompress.
+Use $id and $tag in your postback_url to map received callback to the original task.
+Task stuck In Queue:
+Poll task_get: status_code 40602 = In Queue. Large jobs might take longer; check account limits and balance.
+Contact DataForSEO support if queue times are excessive.
+Billing & depth:
+depth is max 4490; billing per 10 reviews. Round up. Probe with depth=10 to avoid costly mistakes.
+Rate limits:
+Docs state up to 2000 calls/min for this endpoint (verify on your account dashboard or ask support for higher quotas).
+Tasks Ready (if webhook fails)
+If webhook times out, DataForSEO places the task in Tasks Ready. You can list them:
+curl -u "YOUR_LOGIN:YOUR_PASSWORD" "https://api.dataforseo.com/v3/business_data/google/reviews/tasks_ready"
+Then fetch the task via task_get.
+Would you like me to:
+
+generate a fully parameterized script (with retries/backoff and DB save hooks) that I can paste as a single file for your environment, or
+run through your webhook logs / task_get JSON if you paste them here so I can diagnose the specific failure?
+If you need account-specific help (queues, billing, stuck tasks), please contact support via the in-app chat box or your Customer Success Manager so they can inspect internal logs and the task id. You can also email info@dataforseo.com. For custom solutions, pricing, or refunds contact anna.chernishenko@dataforseo.com.
+
+Would you like the full ready-to-deploy Python script (with logging, retry/backoff, and DB hooks) now?

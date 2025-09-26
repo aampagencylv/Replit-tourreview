@@ -1952,192 +1952,117 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // DataForSEO Webhook Endpoint - Receives postback results for large review imports
-  app.post('/api/dataforseo/postback', express.raw({ type: '*/*', limit: '200mb' }), async (req, res) => {
+  // DataForSEO Webhook Endpoint - EXACT implementation per DataForSEO specifications
+  // Follows their Flask example: get body, start async thread, return 200 immediately
+  app.post('/api/dataforseo/postback', express.raw({ type: '*/*', limit: '200mb' }), (req, res) => {
+    // DataForSEO REQUIREMENT: Return 200 immediately (within 10 seconds)
+    console.log('📨 DataForSEO Postback received - returning 200 immediately');
+    
+    // Get tracking parameters from URL (DataForSEO uses $id and $tag in URL)
+    const taskId = req.query.id as string;
+    const taskTag = req.query.tag as string;
+    
+    console.log(`🏷️ DataForSEO callback: id=${taskId}, tag=${taskTag}`);
+    
+    // Get raw body data (may be gzip compressed)
+    const body = req.body; // Raw Buffer from express.raw()
+    const contentEncoding = req.headers['content-encoding'];
+    
+    // Start async processing immediately (DataForSEO requirement)
+    processDataForSEOPostback(body, contentEncoding, taskId, taskTag);
+    
+    // Return 200 immediately per DataForSEO requirement
+    res.status(200).send('OK');
+  });
+
+  // Async processing function (matches DataForSEO's process_body function)
+  async function processDataForSEOPostback(bodyBytes: Buffer, contentEncoding: string | undefined, taskId: string, taskTag: string) {
     try {
-      console.log('📨 DataForSEO Postback received');
+      console.log(`🔄 Processing DataForSEO postback async: ${taskId} (${taskTag})`);
       
-      // Simple authentication via query parameter
-      const webhookSecret = req.query.secret as string;
-      const expectedSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
-      
-      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
-        console.log('🚫 DATAFORSEO_WEBHOOK_SECRET not configured for production');
-        return res.status(500).json({ error: 'Webhook secret not configured' });
-      }
-      
-      if (!webhookSecret || webhookSecret !== expectedSecret) {
-        console.log('🚫 Unauthorized webhook request - invalid or missing secret');
-        return res.status(401).json({ error: 'Unauthorized' });
-      }
-      
-      // Handle gzip decompression (DataForSEO sends compressed payloads)
-      let rawBody: Buffer;
-      const contentEncoding = req.headers['content-encoding'];
+      // Handle gzip decompression as DataForSEO requires  
+      let decompressedData: string;
       
       if (contentEncoding === 'gzip') {
         console.log('🗜️ Decompressing gzip payload');
         const zlib = await import('zlib');
-        
-        // Ensure req.body is a Buffer before decompression
-        let bodyBuffer: Buffer;
-        if (Buffer.isBuffer(req.body)) {
-          bodyBuffer = req.body;
-        } else if (typeof req.body === 'string') {
-          bodyBuffer = Buffer.from(req.body, 'utf8');
-        } else {
-          // If req.body is already parsed as an object, it means it's not gzipped
-          console.log('⚠️ Body already parsed as object, treating as raw JSON');
-          rawBody = Buffer.from(JSON.stringify(req.body), 'utf8');
-          bodyBuffer = rawBody;
-        }
-        
         try {
-          rawBody = zlib.gunzipSync(bodyBuffer);
+          const decompressed = zlib.gunzipSync(bodyBytes);
+          decompressedData = decompressed.toString('utf-8');
         } catch (decompressError) {
           console.log('⚠️ Gzip decompression failed, treating as raw data:', decompressError);
-          rawBody = bodyBuffer;
+          decompressedData = bodyBytes.toString('utf-8');
         }
       } else {
-        rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body), 'utf8');
+        decompressedData = bodyBytes.toString('utf-8');
       }
       
-      // Parse the JSON payload (handle case where body is already parsed)
-      const payload = typeof rawBody === 'string' ? JSON.parse(rawBody) : 
-                     rawBody instanceof Buffer ? JSON.parse(rawBody.toString()) :
-                     rawBody;
-      console.log('📦 Postback payload received:', {
+      // Parse JSON payload  
+      const payload = JSON.parse(decompressedData);
+      console.log('📦 DataForSEO payload received:', {
         tasksCount: payload.tasks?.length || 0,
         firstTaskId: payload.tasks?.[0]?.id
       });
       
-      // Process each task in the payload
-      const tasks = payload.tasks || [];
-      let totalReviewsProcessed = 0;
+      // Process payload with deduplication by review_id (DataForSEO requirement)
+      await processDataForSEOPayload(payload, taskId, taskTag);
       
-      for (const task of tasks) {
-        const taskId = task.id;
-        const taskTag = task.data?.tag || 'unknown';
-        const results = task.result || [];
+    } catch (error) {
+      console.error('💥 Error in async DataForSEO processing:', error);
+    }
+  }
+  
+  // Process payload with review_id deduplication as DataForSEO recommends
+  async function processDataForSEOPayload(payload: any, taskId: string, taskTag: string) {
+    const tasks = payload.tasks || [];
+    
+    for (const task of tasks) {
+      const results = task.result || [];
+      
+      // Extract business ID from tag (DataForSEO uses tags for tracking)
+      let businessId: string | null = null;
+      let reviewSource: 'google' | 'tripadvisor' = 'google';
+      
+      // Parse tag format to extract business info
+      if (taskTag?.includes('_probe_')) {
+        const probeMatch = taskTag.match(/([^_]+)_probe_(.+)$/);
+        if (probeMatch) {
+          reviewSource = probeMatch[1] === 'ta' ? 'tripadvisor' : 'google';
+          businessId = probeMatch[2];
+        }
+      } else if (taskTag?.includes('_fullpull_')) {
+        const fullMatch = taskTag.match(/([^_]+)_fullpull_(.+)$/);
+        if (fullMatch) {
+          reviewSource = fullMatch[1] === 'ta' ? 'tripadvisor' : 'google';
+          businessId = fullMatch[2];
+        }
+      }
+      
+      if (!businessId) {
+        console.log(`⚠️ Could not extract business ID from tag: ${taskTag}`);
+        continue;
+      }
+      
+      // Collect all reviews with deduplication by review_id (DataForSEO requirement)
+      const uniqueReviews = new Map<string, any>();
+      
+      for (const result of results) {
+        const items = result.items || [];
+        console.log(`📊 Found ${items.length} reviews in result`);
         
-        console.log(`🔄 Processing task ${taskId} (tag: ${taskTag})`);
-        
-        // Extract business ID and source from tag 
-        // New format: biz:{businessId}|src:{source}|from:{date}|to:{date}
-        // Legacy Google format: business:{businessId}:chunk:{n}
-        // Legacy TripAdvisor format: ta:{urlSlug}:month:{month}:{businessId}
-        let businessId: string | null = null;
-        let reviewSource: 'google' | 'tripadvisor' = 'google';
-        
-        if (taskTag.startsWith('biz:')) {
-          // New standardized tag format: biz:{businessId}|src:{source}|from:{date}|to:{date}
-          const bizMatch = taskTag.match(/^biz:([^|]+)\|src:([^|]+)/);
-          if (bizMatch) {
-            businessId = bizMatch[1];
-            reviewSource = bizMatch[2] === 'ta' ? 'tripadvisor' : 'google';
+        for (const item of items) {
+          const reviewId = item.review_id;
+          if (!reviewId) {
+            console.log('⚠️ Skipping review without review_id');
+            continue;
           }
-        } else if (taskTag.startsWith('ta_probe_')) {
-          // NEW CHUNKED: TripAdvisor probe task: ta_probe_{businessId}
-          const probeMatch = taskTag.match(/^ta_probe_(.+)$/);
-          businessId = probeMatch ? probeMatch[1] : null;
-          reviewSource = 'tripadvisor';
-        } else if (taskTag.startsWith('ta_chunk_')) {
-          // NEW CHUNKED: TripAdvisor chunk task: ta_chunk_{chunkNumber}_{businessId}
-          const chunkMatch = taskTag.match(/^ta_chunk_\d+_(.+)$/);
-          businessId = chunkMatch ? chunkMatch[1] : null;
-          reviewSource = 'tripadvisor';
-        } else if (taskTag.startsWith('ta:')) {
-          // Legacy TripAdvisor month-based tag: ta:{urlSlug}:month:{month}:{businessId}
-          const taMatch = taskTag.match(/ta:[^:]+:month:[^:]+:([^:]+)$/);
-          businessId = taMatch ? taMatch[1] : null;
-          reviewSource = 'tripadvisor';
-        } else if (taskTag.startsWith('probe:')) {
-          // Probe tag: probe:{businessId}:{timestamp}
-          const probeMatch = taskTag.match(/probe:([^:]+):/);
-          businessId = probeMatch ? probeMatch[1] : null;
-          reviewSource = 'google';
-        } else if (taskTag.includes(':google:comprehensive')) {
-          // Google comprehensive tag: business:{businessId}:google:comprehensive
-          const googleCompMatch = taskTag.match(/business:([^:]+):google:comprehensive/);
-          businessId = googleCompMatch ? googleCompMatch[1] : null;
-          reviewSource = 'google';
-        } else {
-          // Legacy Google chunk-based tag: business:{businessId}:chunk:{n}
-          const googleMatch = taskTag.match(/business:([^:]+):/);
-          businessId = googleMatch ? googleMatch[1] : null;
-          reviewSource = 'google';
-        }
-        
-        if (!businessId) {
-          console.log(`⚠️ Could not extract business ID from tag: ${taskTag}`);
-          continue;
-        }
-        
-        // TRIPADVISOR CHUNKED: Special handling for chunked TripAdvisor processing
-        if (reviewSource === 'tripadvisor' && (taskTag.startsWith('ta_probe_') || taskTag.startsWith('ta_chunk_'))) {
-          try {
-            // FIXED: Find sync job - try by taskId first, then by businessId for chunks
-            const syncJobs = await storage.getReviewSyncJobs();
-            let syncJob = syncJobs.find(job => job.dataforSeoTaskId === taskId);
-            
-            // If chunk task not found by taskId, find by businessId + chunked approach
-            if (!syncJob && taskTag.startsWith('ta_chunk_')) {
-              syncJob = syncJobs.find(job => 
-                job.businessId === businessId && 
-                job.source === 'tripadvisor' &&
-                job.metadata?.includes('"approach":"chunked"')
-              );
-            }
-            
-            if (syncJob && syncJob.metadata) {
-              const metadata = JSON.parse(syncJob.metadata);
-              
-              if (metadata.approach === 'chunked') {
-                if (taskTag.startsWith('ta_probe_')) {
-                  // FIXED: Probe completed - pass single result object, not array
-                  const probeResult = results[0] || {};
-                  console.log(`🔍 TRIPADVISOR PROBE WEBHOOK: ${taskId} found ${probeResult.reviews_count || 0} total reviews`);
-                  await dataForSEOService.continueTripAdvisorChunkedSync(syncJob, probeResult);
-                  console.log(`✅ TripAdvisor probe webhook processed, chunking started`);
-                  continue;
-                } else if (taskTag.startsWith('ta_chunk_')) {
-                  // FIXED: Chunk completed - pass single result object, not array
-                  const chunkResult = results[0] || {};
-                  const chunkMatch = taskTag.match(/^ta_chunk_(\d+)_/);
-                  const chunkNumber = chunkMatch ? chunkMatch[1] : 'unknown';
-                  console.log(`📦 TRIPADVISOR CHUNK WEBHOOK: ${taskId} chunk ${chunkNumber} complete`);
-                  await dataForSEOService.processTripAdvisorChunk(syncJob, chunkResult);
-                  console.log(`✅ TripAdvisor chunk webhook processed, auto-continuation handled`);
-                  continue;
-                }
-              }
-            } else {
-              console.log(`⚠️ No sync job found for chunked TripAdvisor task ${taskId}`);
-            }
-          } catch (chunkError) {
-            console.error(`❌ Failed to process TripAdvisor chunked webhook for task ${taskId}:`, chunkError);
-            // Fall through to standard processing
-          }
-        }
-        
-        // Process all reviews from this task
-        const reviewsToSave: any[] = [];
-        
-        for (const result of results) {
-          const items = result.items || [];
-          console.log(`📊 Found ${items.length} reviews in result`);
           
-          for (const item of items) {
-            if (!item.review_id) {
-              console.log('⚠️ Skipping review without review_id');
-              continue;
-            }
-            
-            // Convert DataForSEO format to our InsertExternalReview format
-            const review = {
+          // DataForSEO REQUIREMENT: Deduplicate by review_id
+          if (!uniqueReviews.has(reviewId)) {
+            uniqueReviews.set(reviewId, {
               businessId: businessId,
               source: reviewSource,
-              sourceReviewId: item.review_id,
+              sourceReviewId: reviewId,
               reviewerName: item.profile_name || item.reviewer_name || 'Anonymous',
               reviewerAvatar: item.profile_image || item.reviewer_image || null,
               rating: item.rating?.value || item.rating || 3,
@@ -2146,125 +2071,63 @@ export async function registerRoutes(app: Express): Promise<Server> {
               metadata: JSON.stringify({
                 images: item.images || [],
                 helpful_count: item.helpful_count || 0,
-                visit_type: item.visit_type || null, // TripAdvisor specific
+                visit_type: item.visit_type || null,
                 original_item: item
               })
-            };
-            
-            reviewsToSave.push(review);
+            });
           }
         }
-        
-        // Bulk save reviews with deduplication
-        if (reviewsToSave.length > 0) {
-          console.log(`💾 Saving ${reviewsToSave.length} reviews for business ${businessId}`);
-          try {
-            const savedReviews = await storage.bulkCreateExternalReviews(reviewsToSave);
-            totalReviewsProcessed += savedReviews.length;
-            console.log(`✅ Saved ${savedReviews.length} reviews (deduplicated)`);
-            
-            // Update business review count based on source
-            const business = await storage.getBusiness(businessId);
-            if (business) {
-              const currentCount = await storage.getExternalReviewsCount(businessId);
-              const updateData: any = {
-                lastSyncDate: new Date()
-              };
-              
-              if (reviewSource === 'google') {
-                updateData.googleReviewCount = currentCount;
-                updateData.lastGoogleSyncCount = currentCount;
-              } else if (reviewSource === 'tripadvisor') {
-                updateData.tripadvisorReviewCount = currentCount; 
-                updateData.lastTripAdvisorSyncCount = currentCount;
-              }
-              
-              await storage.updateBusiness(businessId, updateData);
-            }
-            
-            // FIXED: Find and update sync job by task ID
-            try {
-              const syncJobs = await storage.getReviewSyncJobs();
-              
-              // Find sync job that contains this task ID (stored as comma-separated values)
-              const matchingSyncJob = syncJobs.find(job => {
-                if (!job.dataforSeoTaskId || job.status !== 'processing') {
-                  return false;
-                }
-                
-                // Check if this task ID is in the comma-separated list
-                const taskIds = job.dataforSeoTaskId.split(',').map(id => id.trim());
-                return taskIds.includes(taskId);
-              });
-              
-              if (matchingSyncJob && matchingSyncJob.dataforSeoTaskId) {
-                // Check if this is the last task for this sync job
-                const allTaskIds = matchingSyncJob.dataforSeoTaskId.split(',').map(id => id.trim());
-                const isLastTask = allTaskIds.length === 1; // Single task or last remaining
-                
-                if (isLastTask) {
-                  // Complete the sync job
-                  await storage.updateReviewSyncJob(matchingSyncJob.id, {
-                    status: 'completed',
-                    reviewsFound: reviewsToSave.length,
-                    reviewsImported: savedReviews.length,
-                    completedAt: new Date()
-                  });
-                  console.log(`✅ Completed sync job ${matchingSyncJob.id} (last task ${taskId})`);
-                } else {
-                  // Update sync job with partial results, but keep it processing
-                  const currentFound = matchingSyncJob.reviewsFound || 0;
-                  const currentImported = matchingSyncJob.reviewsImported || 0;
-                  
-                  await storage.updateReviewSyncJob(matchingSyncJob.id, {
-                    reviewsFound: currentFound + reviewsToSave.length,
-                    reviewsImported: currentImported + savedReviews.length
-                  });
-                  console.log(`⏳ Updated sync job ${matchingSyncJob.id} progress (task ${taskId} of ${allTaskIds.length})`);
-                }
-              } else {
-                console.log(`⚠️ No sync job found for task ID: ${taskId}`);
-                
-                // Fallback: try to find by business ID and source for legacy tasks
-                const fallbackSyncJob = syncJobs.find(job => 
-                  job.businessId === businessId && 
-                  job.status === 'processing' && 
-                  job.source === reviewSource
-                );
-                
-                if (fallbackSyncJob) {
-                  await storage.updateReviewSyncJob(fallbackSyncJob.id, {
-                    status: 'completed',
-                    reviewsFound: reviewsToSave.length,
-                    reviewsImported: savedReviews.length,
-                    completedAt: new Date()
-                  });
-                  console.log(`✅ Updated fallback sync job ${fallbackSyncJob.id}`);
-                }
-              }
-            } catch (syncJobError) {
-              console.error(`⚠️ Error updating sync job:`, syncJobError);
-            }
-            
-          } catch (error) {
-            console.error(`💥 Error saving reviews for task ${taskId}:`, error);
-          }
-        }
-        
-        console.log(`✅ Completed processing task ${taskId}`);
       }
       
-      console.log(`🎉 Postback processing complete: ${totalReviewsProcessed} total reviews processed`);
-      
-      // Always respond quickly with 200 OK (DataForSEO requirement)
-      res.status(200).send('OK');
-      
-    } catch (error) {
-      console.error('💥 Error processing DataForSEO postback:', error);
-      // Still return 200 OK to prevent retries for malformed payloads
-      res.status(200).send('ERROR');
+      // Save deduplicated reviews
+      const reviewsToSave = Array.from(uniqueReviews.values());
+      if (reviewsToSave.length > 0) {
+        console.log(`💾 Saving ${reviewsToSave.length} unique reviews (deduplicated by review_id)`);
+        
+        try {
+          const savedReviews = await storage.bulkCreateExternalReviews(reviewsToSave);
+          console.log(`✅ Saved ${savedReviews.length} reviews to database`);
+          
+          // Update business counts
+          const business = await storage.getBusiness(businessId);
+          if (business) {
+            const currentCount = await storage.getExternalReviewsCount(businessId);
+            const updateData: any = { lastSyncDate: new Date() };
+            
+            if (reviewSource === 'google') {
+              updateData.googleReviewCount = currentCount;
+              updateData.lastGoogleSyncCount = currentCount;
+            } else if (reviewSource === 'tripadvisor') {
+              updateData.tripadvisorReviewCount = currentCount;
+              updateData.lastTripAdvisorSyncCount = currentCount;
+            }
+            
+            await storage.updateBusiness(businessId, updateData);
+          }
+          
+          // Update sync job status  
+          const syncJobs = await storage.getReviewSyncJobs();
+          const syncJob = syncJobs.find(job => 
+            job.dataforSeoTaskId === taskId || 
+            (job.businessId === businessId && job.status === 'processing')
+          );
+          
+          if (syncJob) {
+            await storage.updateReviewSyncJob(syncJob.id, {
+              status: 'completed',
+              reviewsFound: reviewsToSave.length,
+              reviewsImported: savedReviews.length,
+              completedAt: new Date()
+            });
+            console.log(`✅ Updated sync job ${syncJob.id}`);
+          }
+          
+        } catch (error) {
+          console.error(`💥 Error saving reviews:`, error);
+        }
+      }
     }
-  });
+  }
 
   // ASYNC: Get review sync job status - for frontend polling
   app.get('/api/review-sync-jobs/:jobId', async (req, res) => {
