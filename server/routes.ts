@@ -26,6 +26,7 @@ import { dataForSEOService } from "./services/dataforseo";
 import { googlePlacesService, type BusinessSearchResult } from "./services/google-places";
 import { googleMyBusinessService } from "./services/googleMyBusiness";
 import { validateAndNormalizeReviews, processReviewsInChunks } from "./utils/review-normalizer";
+import { setupReplitAuth, isReplitAuthenticated } from "./replitAuth";
 
 // SECURITY: Generate business-specific authentication tokens
 function generateBusinessAuthToken(businessId: string): string {
@@ -73,8 +74,37 @@ function requireAuth(req: any, res: any, next: any) {
 }
 
 export async function registerRoutes(app: Express): Promise<Server> {
+  // Setup Replit Auth alongside existing authentication
+  await setupReplitAuth(app);
+  
   // Serve uploaded files
   app.use('/uploads', express.static('uploads'));
+
+  // Unified user endpoint that works with both auth systems
+  app.get('/api/auth/user', async (req: any, res) => {
+    try {
+      let user = null;
+      
+      // Check for Replit Auth session (must be properly authenticated)
+      if (req.isAuthenticated() && req.user?.claims?.sub) {
+        const userId = req.user.claims.sub;
+        user = await storage.getUser(userId);
+      }
+      // Check for traditional session auth
+      else if (req.session?.userId) {
+        user = await storage.getUser(req.session.userId);
+      }
+      
+      if (user) {
+        res.json(user);
+      } else {
+        res.status(401).json({ message: "Not authenticated" });
+      }
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
 
   // Authentication routes
   app.post('/api/auth/signup', async (req, res) => {
@@ -83,8 +113,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         businessName: z.string().min(1, "Business name is required")
       }).parse(req.body);
 
-      // Check if user already exists
-      const existingUser = await storage.getUserByEmail(email);
+      // Check if user already exists (email is required in signup)
+      const existingUser = await storage.getUserByEmail(email!);
       if (existingUser) {
         return res.status(400).json({ message: 'User already exists with this email' });
       }
@@ -105,7 +135,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const business = await storage.createBusiness({
         userId: user.id,
         name: businessName,
-        email: email,
+        email: email!, // email is required in signup
         ratingThreshold: 4,
         ratingStyle: 'emoji',
         googleReviewCount: 0,
@@ -153,7 +183,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'Invalid email or password' });
       }
 
-      // Check password
+      // Check password (OAuth users don't have passwords)
+      if (!user.passwordHash) {
+        return res.status(400).json({ message: 'Invalid email or password - OAuth users should use OAuth login' });
+      }
+      
       const validPassword = await bcrypt.compare(password, user.passwordHash);
       if (!validPassword) {
         return res.status(400).json({ message: 'Invalid email or password' });

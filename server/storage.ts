@@ -28,6 +28,7 @@ export interface IStorage {
   createOAuthUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User | undefined>;
   updateUserPassword(id: string, passwordHash: string): Promise<void>;
+  upsertUser(user: { id: string; email?: string | null; firstName?: string | null; lastName?: string | null; profileImageUrl?: string | null; }): Promise<User>;
   
   // Business methods
   getBusiness(id: string): Promise<Business | undefined>;
@@ -165,6 +166,42 @@ export class DatabaseStorage implements IStorage {
 
   async updateUserPassword(id: string, passwordHash: string): Promise<void> {
     await this.db.update(users).set({ passwordHash }).where(eq(users.id, id));
+  }
+
+  // Required by Replit Auth - upserts user based on external ID
+  async upsertUser(userData: { id: string; email?: string | null; firstName?: string | null; lastName?: string | null; profileImageUrl?: string | null; }): Promise<User> {
+    const result = await this.db
+      .insert(users)
+      .values({
+        id: userData.id,
+        email: userData.email,
+        firstName: userData.firstName,
+        lastName: userData.lastName,
+        profileImageUrl: userData.profileImageUrl,
+        authProvider: 'replit',
+        externalUserId: userData.id,
+        passwordHash: null, // OAuth users don't have passwords
+        isEmailVerified: true, // OAuth users are pre-verified
+        emailVerificationToken: null,
+        resetPasswordToken: null,
+        resetPasswordExpires: null,
+        lastLoginAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          email: userData.email,
+          firstName: userData.firstName,
+          lastName: userData.lastName,
+          profileImageUrl: userData.profileImageUrl,
+          lastLoginAt: new Date(),
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return result[0];
   }
 
   // Business methods
@@ -651,6 +688,47 @@ export class MemStorage implements IStorage {
     const user = this.users.get(id);
     if (user) {
       this.users.set(id, { ...user, passwordHash, updatedAt: new Date() });
+    }
+  }
+
+  // Required by Replit Auth - upserts user based on external ID
+  async upsertUser(userData: { id: string; email?: string | null; firstName?: string | null; lastName?: string | null; profileImageUrl?: string | null; }): Promise<User> {
+    const existingUser = this.users.get(userData.id);
+    
+    if (existingUser) {
+      // Update existing user
+      const updatedUser: User = {
+        ...existingUser,
+        email: userData.email || existingUser.email,
+        firstName: userData.firstName || existingUser.firstName,
+        lastName: userData.lastName || existingUser.lastName,
+        profileImageUrl: userData.profileImageUrl || existingUser.profileImageUrl,
+        lastLoginAt: new Date(),
+        updatedAt: new Date(),
+      };
+      this.users.set(userData.id, updatedUser);
+      return updatedUser;
+    } else {
+      // Create new user
+      const user: User = {
+        id: userData.id,
+        email: userData.email ?? null,
+        firstName: userData.firstName ?? null,
+        lastName: userData.lastName ?? null,
+        profileImageUrl: userData.profileImageUrl ?? null,
+        authProvider: 'replit',
+        externalUserId: userData.id,
+        passwordHash: null, // OAuth users don't have passwords
+        isEmailVerified: true, // OAuth users are pre-verified
+        emailVerificationToken: null,
+        resetPasswordToken: null,
+        resetPasswordExpires: null,
+        lastLoginAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      this.users.set(userData.id, user);
+      return user;
     }
   }
 
