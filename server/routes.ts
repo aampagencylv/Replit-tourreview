@@ -1913,12 +1913,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
             businessId: syncJob.businessId,
             source: syncJob.source as 'google' | 'tripadvisor',
             sourceReviewId: review.review_id!,
-            reviewerName: review.profile_name || review.reviewer_name || 'Anonymous',
-            reviewerAvatar: review.profile_image_url || review.reviewer_image || null,
+            reviewerName: review.profile_name || 'Anonymous', // ✅ Fixed: Use profile_name only
+            reviewerAvatar: review.profile_image_url || null, // ✅ Fixed: Use profile_image_url only
             rating: (review.rating as any)?.value || review.rating || 3,
             reviewText: review.review_text || '',
-            reviewDate: review.timestamp ? new Date(review.timestamp) : (review.review_datetime ? new Date(review.review_datetime) : new Date()),
-            sourceUrl: review.review_url || review.source_url || null,
+            reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(), // ✅ Fixed: Use timestamp only
+            sourceUrl: review.review_url || null, // ✅ Fixed: Use review_url only
             isApproved: true, // Auto-approve real DataForSEO reviews
             isPublished: true, // Auto-publish real DataForSEO reviews
             tags: [],
