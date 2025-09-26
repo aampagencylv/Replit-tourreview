@@ -1973,23 +1973,65 @@ export async function registerRoutes(app: Express): Promise<Server> {
               await storage.updateBusiness(businessId, updateData);
             }
             
-            // Find and update sync job to completed status
+            // FIXED: Find and update sync job by task ID
             try {
               const syncJobs = await storage.getReviewSyncJobs();
-              const pendingSyncJob = syncJobs.find(job => 
-                job.businessId === businessId && 
-                job.status === 'processing' && 
-                job.source === reviewSource
-              );
               
-              if (pendingSyncJob) {
-                await storage.updateReviewSyncJob(pendingSyncJob.id, {
-                  status: 'completed',
-                  reviewsFound: reviewsToSave.length,
-                  reviewsImported: savedReviews.length,
-                  completedAt: new Date()
-                });
-                console.log(`✅ Updated sync job ${pendingSyncJob.id} to completed`);
+              // Find sync job that contains this task ID (stored as comma-separated values)
+              const matchingSyncJob = syncJobs.find(job => {
+                if (!job.dataforSeoTaskId || job.status !== 'processing') {
+                  return false;
+                }
+                
+                // Check if this task ID is in the comma-separated list
+                const taskIds = job.dataforSeoTaskId.split(',').map(id => id.trim());
+                return taskIds.includes(taskId);
+              });
+              
+              if (matchingSyncJob && matchingSyncJob.dataforSeoTaskId) {
+                // Check if this is the last task for this sync job
+                const allTaskIds = matchingSyncJob.dataforSeoTaskId.split(',').map(id => id.trim());
+                const isLastTask = allTaskIds.length === 1; // Single task or last remaining
+                
+                if (isLastTask) {
+                  // Complete the sync job
+                  await storage.updateReviewSyncJob(matchingSyncJob.id, {
+                    status: 'completed',
+                    reviewsFound: reviewsToSave.length,
+                    reviewsImported: savedReviews.length,
+                    completedAt: new Date()
+                  });
+                  console.log(`✅ Completed sync job ${matchingSyncJob.id} (last task ${taskId})`);
+                } else {
+                  // Update sync job with partial results, but keep it processing
+                  const currentFound = matchingSyncJob.reviewsFound || 0;
+                  const currentImported = matchingSyncJob.reviewsImported || 0;
+                  
+                  await storage.updateReviewSyncJob(matchingSyncJob.id, {
+                    reviewsFound: currentFound + reviewsToSave.length,
+                    reviewsImported: currentImported + savedReviews.length
+                  });
+                  console.log(`⏳ Updated sync job ${matchingSyncJob.id} progress (task ${taskId} of ${allTaskIds.length})`);
+                }
+              } else {
+                console.log(`⚠️ No sync job found for task ID: ${taskId}`);
+                
+                // Fallback: try to find by business ID and source for legacy tasks
+                const fallbackSyncJob = syncJobs.find(job => 
+                  job.businessId === businessId && 
+                  job.status === 'processing' && 
+                  job.source === reviewSource
+                );
+                
+                if (fallbackSyncJob) {
+                  await storage.updateReviewSyncJob(fallbackSyncJob.id, {
+                    status: 'completed',
+                    reviewsFound: reviewsToSave.length,
+                    reviewsImported: savedReviews.length,
+                    completedAt: new Date()
+                  });
+                  console.log(`✅ Updated fallback sync job ${fallbackSyncJob.id}`);
+                }
               }
             } catch (syncJobError) {
               console.error(`⚠️ Error updating sync job:`, syncJobError);
