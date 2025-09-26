@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, boolean, integer, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, boolean, integer, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -136,6 +136,10 @@ export const externalReviews = pgTable("external_reviews", {
 }, (table) => ({
   // Unique constraint to prevent duplicate reviews from same source
   businessSourceReview: uniqueIndex("business_source_review_unique").on(table.businessId, table.source, table.sourceReviewId),
+  // Performance indexes for scalability (non-unique)
+  businessSourceIndex: index("business_source_idx").on(table.businessId, table.source),
+  businessDateIndex: index("business_date_idx").on(table.businessId, table.reviewDate),
+  sourceIndex: index("source_idx").on(table.source),
 }));
 
 // Review widgets for embedding on websites
@@ -166,14 +170,22 @@ export const reviewSyncJobs = pgTable("review_sync_jobs", {
   startedAt: timestamp("started_at"),
   completedAt: timestamp("completed_at"),
   nextSyncAt: timestamp("next_sync_at"), // For automatic syncing
+  requestedAt: timestamp("requested_at"), // When sync was requested  
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Async job tracking fields for DataForSEO integration
   dataforSeoTaskId: varchar("dataforseo_task_id"), // Track external DataForSEO task ID
   taskDepth: integer("task_depth").default(50), // Track depth of DataForSEO request
   pollingStartedAt: timestamp("polling_started_at"), // When polling began
   maxPollingMinutes: integer("max_polling_minutes").default(45), // Time budget instead of attempt count
-  lastPolledAt: timestamp("last_polled_at") // Last polling attempt timestamp
-});
+  lastPolledAt: timestamp("last_polled_at"), // Last polling attempt timestamp
+  processedAt: timestamp("processed_at"), // When webhook/task was processed (idempotency)
+}, (table) => ({
+  // Unique constraint to prevent duplicate task processing
+  sourceTaskUnique: uniqueIndex("source_task_unique").on(table.source, table.dataforSeoTaskId),
+  // Performance indexes for scalability (non-unique)
+  businessStatusIndex: index("business_status_idx").on(table.businessId, table.status),
+  statusIndex: index("status_idx").on(table.status),
+}));
 
 // Google OAuth tokens storage for businesses
 export const googleOAuthTokens = pgTable("google_oauth_tokens", {
@@ -247,9 +259,9 @@ export const insertReviewWidgetSchema = createInsertSchema(reviewWidgets).omit({
 export const insertReviewSyncJobSchema = createInsertSchema(reviewSyncJobs).omit({
   id: true,
   createdAt: true,
-  dataforSeoTaskId: true,
   pollingStartedAt: true,
-  lastPolledAt: true
+  lastPolledAt: true,
+  processedAt: true
 });
 
 export const insertGoogleOAuthTokenSchema = createInsertSchema(googleOAuthTokens).omit({

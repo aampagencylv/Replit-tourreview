@@ -4,6 +4,7 @@ import { createServer, type Server } from "http";
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { storage } from "./storage";
 import { 
   insertBusinessSchema, 
@@ -21,6 +22,14 @@ import { dataForSEOService } from "./services/dataforseo";
 import { googlePlacesService, type BusinessSearchResult } from "./services/google-places";
 import { googleMyBusinessService } from "./services/googleMyBusiness";
 import { validateAndNormalizeReviews, processReviewsInChunks } from "./utils/review-normalizer";
+
+// SECURITY: Generate business-specific authentication tokens
+function generateBusinessAuthToken(businessId: string): string {
+  const secret = process.env.SESSION_SECRET || 'default-secret';
+  return crypto.createHmac('sha256', secret)
+    .update(`business:${businessId}`)
+    .digest('hex');
+}
 
 // Configure multer for file uploads
 const uploadStorage = multer.diskStorage({
@@ -2133,14 +2142,128 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Manual DataForSEO Task Import - Fetch completed task results directly
+  // ASYNC: Get review sync job status - for frontend polling
+  app.get('/api/review-sync-jobs/:jobId', async (req, res) => {
+    try {
+      const { jobId } = req.params;
+      
+      if (!jobId) {
+        return res.status(400).json({ error: 'Job ID required' });
+      }
+
+      // SCALABILITY: Direct O(1) lookup instead of O(n) scan
+      const syncJob = await storage.getReviewSyncJob(jobId);
+
+      if (!syncJob) {
+        return res.status(404).json({ error: 'Sync job not found' });
+      }
+
+      // Return job status with counts and timing
+      res.json({
+        id: syncJob.id,
+        businessId: syncJob.businessId,
+        source: syncJob.source,
+        status: syncJob.status,
+        reviewsFound: syncJob.reviewsFound || 0,
+        reviewsImported: syncJob.reviewsImported || 0,
+        errorMessage: syncJob.errorMessage,
+        requestedAt: syncJob.requestedAt,
+        completedAt: syncJob.completedAt,
+        dataforSeoTaskId: syncJob.dataforSeoTaskId
+      });
+
+    } catch (error) {
+      console.error('Error fetching sync job status:', error);
+      res.status(500).json({ error: 'Failed to fetch job status' });
+    }
+  });
+
+  // ASYNC: Start Google reviews sync - returns immediately with HTTP 202
+  app.post('/api/businesses/:businessId/reviews/google/sync', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      const { depth = 50 } = req.body;
+
+      // Get business details
+      const syncBusiness = await storage.getBusinessById(businessId);
+      if (!syncBusiness) {
+        return res.status(404).json({ error: 'Business not found' });
+      }
+
+      // Start async sync - returns immediately
+      const { jobId, taskId } = await dataForSEOService.startGoogleReviewsSync(
+        businessId,
+        syncBusiness.name,
+        syncBusiness.placeId || undefined,
+        depth
+      );
+
+      // Return HTTP 202 (Accepted) - processing async
+      res.status(202).json({
+        status: 'accepted',
+        message: 'Google reviews sync started. Use jobId to check status.',
+        jobId,
+        taskId,
+        statusUrl: `/api/review-sync-jobs/${jobId}`
+      });
+
+    } catch (error) {
+      console.error('Error starting Google reviews sync:', error);
+      res.status(500).json({ error: 'Failed to start sync', message: error.message });
+    }
+  });
+
+  // Manual DataForSEO Task Import - Fetch completed task results directly (AUTHENTICATED)
   app.post('/api/dataforseo/import-task', async (req, res) => {
     try {
-      const { taskId, businessId } = req.body;
+      // CRITICAL SECURITY: Validate business authentication with real token
+      const authToken = req.headers['x-business-auth'] || req.headers['authorization'];
+      if (!authToken) {
+        return res.status(401).json({ 
+          error: 'Unauthorized', 
+          message: 'Business authentication required. Use x-business-auth header.' 
+        });
+      }
+
+      // REAL AUTHENTICATION: Validate business-specific auth token
+      const { businessId } = req.body;
+      if (!businessId) {
+        return res.status(400).json({ error: 'businessId required for authentication validation' });
+      }
+
+      const expectedToken = generateBusinessAuthToken(businessId);
+      if (authToken !== expectedToken) {
+        console.log(`🛡️ SECURITY: Invalid auth token for business ${businessId} - Expected pattern not matched`);
+        return res.status(401).json({ 
+          error: 'Invalid authentication token',
+          message: 'Business authentication token is invalid. Contact support for correct token.' 
+        });
+      }
+
+      const { taskId } = req.body;
       
       if (!taskId || !businessId) {
         return res.status(400).json({ 
           error: 'Missing required fields: taskId and businessId' 
+        });
+      }
+
+      // SECURITY: Validate business exists and taskId belongs to this business
+      const business = await storage.getBusinessById(businessId);
+      if (!business) {
+        return res.status(404).json({ error: 'Business not found' });
+      }
+
+      // SECURITY: Validate taskId belongs to this business via sync job mapping
+      const syncJobs = await storage.getReviewSyncJobs();
+      const syncJob = syncJobs.find(job => 
+        job.dataforSeoTaskId === taskId && job.businessId === businessId
+      );
+      
+      if (!syncJob) {
+        return res.status(403).json({ 
+          error: 'Forbidden', 
+          message: 'Task ID not associated with this business or does not exist' 
         });
       }
       
@@ -2188,8 +2311,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log(`🎉 MANUAL IMPORT COMPLETE: ${processedReviews.imported} reviews imported, ${processedReviews.skipped} duplicates skipped`);
       
       // Update business sync stats (simplified version)
-      const business = await storage.getBusiness(businessId);
-      if (business) {
+      const importBusiness = await storage.getBusiness(businessId);
+      if (importBusiness) {
         await storage.updateBusiness(businessId, {
           lastSyncDate: new Date(),
           lastGoogleSyncCount: processedReviews.imported

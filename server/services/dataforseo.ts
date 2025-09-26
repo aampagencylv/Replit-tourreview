@@ -55,6 +55,99 @@ export class DataForSEOService {
     }
   }
 
+  // Get location string for DataForSEO from place_id
+  private async getLocationFromPlaceId(placeId: string): Promise<string> {
+    try {
+      if (!this.gmbCredentials.apiKey || !placeId) {
+        return 'United States'; // Fallback for businesses without place_id
+      }
+
+      const response = await fetch(
+        `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&fields=address_components&key=${this.gmbCredentials.apiKey}`
+      );
+      const data = await response.json();
+
+      if (data.result?.address_components) {
+        const components = data.result.address_components;
+        let city = '';
+        let state = '';
+        let country = '';
+
+        components.forEach((component: any) => {
+          if (component.types.includes('locality')) {
+            city = component.long_name;
+          }
+          if (component.types.includes('administrative_area_level_1')) {
+            state = component.long_name;
+          }
+          if (component.types.includes('country')) {
+            country = component.long_name;
+          }
+        });
+
+        // DataForSEO format: "City,State,Country"
+        if (city && state && country) {
+          return `${city},${state},${country}`;
+        }
+        if (state && country) {
+          return `${state},${country}`;
+        }
+        if (country) {
+          return country;
+        }
+      }
+    } catch (error) {
+      console.warn('Failed to get location from place_id:', error);
+    }
+    
+    return 'United States'; // Fallback
+  }
+
+  // ASYNC-ONLY: Start Google reviews sync - returns immediately, webhook delivers results
+  async startGoogleReviewsSync(businessId: string, businessName: string, placeId?: string, depth: number = 50): Promise<{ jobId: string; taskId: string }> {
+    try {
+      console.log(`🚀 ASYNC SYNC: Starting Google reviews task for ${businessName} (${depth} reviews)`);
+      
+      // Get dynamic location from place_id
+      const locationName = placeId ? await this.getLocationFromPlaceId(placeId) : 'United States';
+      
+      // Create DataForSEO task with webhook
+      const reviewsTaskData = [{
+        place_id: placeId,
+        location_name: locationName,
+        language_name: "English",
+        depth: depth,
+        sort_by: "newest",
+        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+      }];
+
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', reviewsTaskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        throw new Error('Failed to create Google Reviews task');
+      }
+
+      const taskId = taskResponse.tasks[0].id;
+      
+      // Create sync job for tracking
+      const { storage } = await import('../storage');
+      const syncJob = await storage.createReviewSyncJob({
+        businessId,
+        source: 'google',
+        dataforSeoTaskId: taskId,
+        status: 'pending',
+        requestedAt: new Date()
+      });
+
+      console.log(`✅ ASYNC: Task ${taskId} created, job ${syncJob.id} tracking - webhook will deliver results`);
+      return { jobId: syncJob.id, taskId };
+      
+    } catch (error) {
+      console.error('Failed to start Google reviews sync:', error);
+      throw error;
+    }
+  }
+
   // Quick initial pull: Get 10 reviews + total count for immediate dashboard update
   async getGoogleReviewsQuick(businessId: string, businessName: string, placeId?: string, location: string = 'United States'): Promise<InsertExternalReview[]> {
     return this.getGoogleReviewsBatch(businessId, businessName, placeId, location, 10);
@@ -65,10 +158,13 @@ export class DataForSEOService {
     try {
       console.log(`💰 DataForSEO COST-OPTIMIZED: ${depth} reviews (${depth/10} billing units) - ${businessName}`);
       
+      // Get dynamic location from place_id
+      const locationName = placeId ? await this.getLocationFromPlaceId(placeId) : 'United States';
+      
       // DataForSEO Official Format: place_id + location_name + language_name + depth + sort_by + postback_url
       const reviewsTaskData = [{
         place_id: placeId,
-        location_name: "Las Vegas,Nevada,United States", // DataForSEO format: "City,State,Country"
+        location_name: locationName, // Dynamic location based on business place_id
         language_name: "English",
         depth: depth, // Multiples of 10 for billing
         sort_by: "newest", // DataForSEO recommended sort
@@ -581,9 +677,12 @@ export class DataForSEOService {
       // Step 1: PROBE (exactly as DataForSEO docs specify)
       console.log(`🔍 Step 1: Probe with depth=10, sort_by="newest"`);
       
+      // Get dynamic location from place_id
+      const locationName = placeId ? await this.getLocationFromPlaceId(placeId) : 'United States';
+      
       const probePayload = [{
         "place_id": placeId,
-        "location_name": "Las Vegas,Nevada,United States",
+        "location_name": locationName,
         "language_name": "English", 
         "depth": 10,
         "sort_by": "newest"
@@ -642,7 +741,7 @@ export class DataForSEOService {
         const maxDepth = 1000; // DataForSEO max depth for comprehensive pull
         const fallbackPayload = [{
           "place_id": placeId,
-          "location_name": "Las Vegas,Nevada,United States",
+          "location_name": locationName, // Use same dynamic location from above
           "language_name": "English",
           "depth": maxDepth,
           "sort_by": "newest",
@@ -710,7 +809,7 @@ export class DataForSEOService {
       
       const fullPayload = [{
         "place_id": placeId,
-        "location_name": "Las Vegas,Nevada,United States",
+        "location_name": locationName, // Use same dynamic location from above
         "language_name": "English",
         "depth": depth,
         "sort_by": "newest",
