@@ -68,10 +68,10 @@ export class DataForSEOService {
       // COST-CONSCIOUS: Always use multiples of 10 to avoid paying for unused reviews
       const reviewsTaskData = [{
         location_name: location,
-        language_name: 'English',
+
         ...(placeId ? { place_id: placeId } : { keyword: businessName }),
         depth: depth, // Always multiples of 10: 10, 20, 50, 100 (1, 2, 5, 10 billing units)
-        sort_by: 'newest'
+
       }];
 
       console.log(`🚀 DataForSEO BATCH: depth=${depth} (optimized for multi-business platform)`, JSON.stringify(reviewsTaskData, null, 2));
@@ -312,10 +312,10 @@ export class DataForSEOService {
       // Use task-based approach with correct DataForSEO parameters
       const taskData = [{
         location_name: location,
-        language_name: 'English',
+
         keyword: businessName,
         depth: 100,
-        sort_by: 'newest'
+
       }];
 
       console.log('Posting TripAdvisor Reviews task with data:', JSON.stringify(taskData, null, 2));
@@ -491,7 +491,7 @@ export class DataForSEOService {
       try {
         const businessInfoData = [{
           location_name: location,
-          language_name: 'English',
+  
           ...(placeId ? { place_id: placeId } : { keyword: businessName })
         }];
 
@@ -580,7 +580,7 @@ export class DataForSEOService {
       const probeTaskData = {
         ...(placeId ? { place_id: placeId } : { 
           location_name: location,
-          language_name: 'English',
+  
           keyword: businessName 
         }),
         depth: 10, // Small probe
@@ -664,7 +664,7 @@ export class DataForSEOService {
       const taskData = {
         ...(placeId ? { place_id: placeId } : { 
           location_name: location,
-          language_name: 'English',
+  
           keyword: businessName 
         }),
         depth: reviewsCount, // Set depth to exact total review count
@@ -725,7 +725,7 @@ export class DataForSEOService {
       const probeTaskData = {
         ...(placeId ? { place_id: placeId } : { 
           location_name: location,
-          language_name: 'English',
+  
           keyword: businessName 
         }),
         depth: 10, // Small probe
@@ -809,7 +809,7 @@ export class DataForSEOService {
       const taskData = {
         ...(placeId ? { place_id: placeId } : { 
           location_name: location,
-          language_name: 'English',
+  
           keyword: businessName 
         }),
         depth: reviewsCount, // Set depth to exact total review count
@@ -976,10 +976,10 @@ export class DataForSEOService {
       // Create task with architect-recommended depth=50
       const taskData = [{
         location_name: location,
-        language_name: 'English',
+
         ...(placeId ? { place_id: placeId } : { keyword: businessName }),
         depth: depth,
-        sort_by: 'newest'
+
       }];
 
       console.log(`📤 Posting task with depth ${depth}:`, JSON.stringify(taskData, null, 2));
@@ -1278,10 +1278,10 @@ export class DataForSEOService {
         const tag = `ta:${businessId}:month:${month}:${businessId}`;
         
         const taskData: any = {
-          language_name: 'English',
+  
           date_from: dateFrom,
           date_to: dateTo,
-          sort_by: 'newest',
+  
           tag: tag,
           postback_url: postbackUrl,
           url_path: urlPath // Use extracted url_path for precise targeting
@@ -1418,10 +1418,10 @@ export class DataForSEOService {
           const tag = `biz:${businessId}|src:ta|from:${dateFrom}|to:${dateTo}`;
           
           const taskData: any = {
-            language_name: 'English',
+    
             date_from: dateFrom,
             date_to: dateTo,
-            sort_by: 'newest',
+    
             tag: tag,
             postback_url: postbackUrl,
             url_path: urlPath // Use extracted url_path for precise targeting
