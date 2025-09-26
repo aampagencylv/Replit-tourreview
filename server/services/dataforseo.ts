@@ -1074,8 +1074,8 @@ export class DataForSEOService {
   }
 
   /**
-   * Comprehensive TripAdvisor review sync using DataForSEO's recommended month-based filtering
-   * TripAdvisor has superior filtering compared to Google - uses month partitioning for clean batching
+   * Comprehensive TripAdvisor review sync using explicit date ranges (240 tasks for 20 years)
+   * Uses proper date_from/date_to parameters instead of unsupported months array
    */
   async getTripAdvisorReviewsComprehensive(
     businessId: string, 
@@ -1085,29 +1085,22 @@ export class DataForSEOService {
     totalDesired: number = 500
   ): Promise<InsertExternalReview[]> {
     try {
-      console.log(`🎆 TRIPADVISOR MONTH-BASED SETUP: Using DataForSEO's recommended month filtering approach`);
+      console.log(`🎆 TRIPADVISOR EXPLICIT DATE SETUP: Using 240 monthly date ranges (20 years × 12 months)`);
       
-      // Step 1: Extract url_path from TripAdvisor URL (more accurate than keyword)
+      // Step 1: Extract url_path from TripAdvisor URL (required for accuracy)
       let urlPath: string | undefined;
       if (tripAdvisorUrl) {
         urlPath = this.extractTripAdvisorUrlPath(tripAdvisorUrl);
         if (urlPath) {
           console.log(`📍 Extracted TripAdvisor url_path: ${urlPath}`);
+        } else {
+          throw new Error('Could not extract valid url_path from TripAdvisor URL - this is required for TripAdvisor API');
         }
+      } else {
+        throw new Error('TripAdvisor URL is required for accurate review targeting');
       }
       
-      // Step 2: Create month-based tasks (DataForSEO's recommended approach)
-      const months = [
-        'january', 'february', 'march', 'april', 'may', 'june',
-        'july', 'august', 'september', 'october', 'november', 'december'
-      ];
-      
-      // TripAdvisor month filtering doesn't support year parameters - each month covers ALL years
-      // Use 12 month partitions with high depth to capture comprehensive historical data
-      console.log(`📅 TRIPADVISOR COMPREHENSIVE STRATEGY: Using 12 month partitions with high depth for complete coverage`);
-      console.log(`📅 MONTH-BASED FILTERING: Each month captures ALL historical reviews for that month across all years`);
-      
-      // Step 3: Create webhook setup
+      // Step 2: Create webhook setup
       const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
       const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
       const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
@@ -1119,67 +1112,100 @@ export class DataForSEOService {
       const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
       const tasks: any[] = [];
       
-      // Step 4: Create deterministic month-based tasks with adaptive depth
-      const urlSlug = urlPath ? urlPath.replace(/[^a-zA-Z0-9]/g, '_') : businessName.replace(/[^a-zA-Z0-9]/g, '_');
+      // Step 3: Generate 240 monthly date ranges (20 years back from current date)
+      const currentDate = new Date();
+      const currentYear = currentDate.getFullYear();
+      const startYear = currentYear - 20; // Go back 20 years
       
-      // Calculate high depth per month since each month covers ALL years of that month
-      const depthPerMonth = Math.max(Math.ceil(totalDesired / 12), 300); // Distribute across 12 months, min 300 per month
-      const cappedDepth = Math.min(depthPerMonth, 1000); // Cap at 1000 to avoid excessive costs
+      console.log(`📅 CREATING 240 MONTHLY TASKS: ${startYear} to ${currentYear} (20 years × 12 months)`);
       
-      console.log(`📊 HIGH-DEPTH STRATEGY: Using depth ${cappedDepth} per month (${depthPerMonth} calculated) for comprehensive coverage`);
+      let taskCount = 0;
       
-      // Create 12 comprehensive month tasks - each month gets ALL historical reviews for that month
-      for (let i = 0; i < months.length; i++) {
-        const month = months[i];
-        const tag = `ta:${urlSlug}:month:${month}:${businessId}`;
-        
-        const taskData: any = {
-          language_name: 'English',
-          months: [month], // Each month captures ALL years of that month
-          depth: cappedDepth, // High depth for comprehensive historical coverage
-          sort_by: 'newest',
-          tag: tag,
-          postback_url: postbackUrl
-        };
-        
-        // Use url_path if available (more accurate), otherwise fallback to keyword
-        if (urlPath) {
-          taskData.url_path = urlPath;
-        } else {
-          taskData.keyword = businessName;
-          taskData.location_name = location;
+      for (let year = startYear; year <= currentYear; year++) {
+        for (let month = 1; month <= 12; month++) {
+          // Skip future months in current year
+          if (year === currentYear && month > currentDate.getMonth() + 1) {
+            continue;
+          }
+          
+          // Calculate date range for this month
+          const dateFrom = `${year}-${month.toString().padStart(2, '0')}-01`;
+          const lastDay = new Date(year, month, 0).getDate(); // Last day of month
+          const dateTo = `${year}-${month.toString().padStart(2, '0')}-${lastDay.toString().padStart(2, '0')}`;
+          
+          const tag = `biz:${businessId}|src:ta|from:${dateFrom}|to:${dateTo}`;
+          
+          const taskData: any = {
+            language_name: 'English',
+            date_from: dateFrom,
+            date_to: dateTo,
+            sort_by: 'newest',
+            tag: tag,
+            postback_url: postbackUrl,
+            url_path: urlPath // Use extracted url_path for precise targeting
+          };
+          
+          tasks.push(taskData);
+          taskCount++;
+          
+          if (taskCount <= 5 || taskCount % 50 === 0) { // Log first 5 and every 50th task
+            console.log(`📅 Task ${taskCount}: ${dateFrom} to ${dateTo}`);
+          }
         }
+      }
+      
+      console.log(`📊 TOTAL TASKS CREATED: ${taskCount} monthly date ranges`);
+      console.log(`🚀 SUBMITTING ${taskCount} TRIPADVISOR DATE-RANGE TASKS`);
+      
+      // Submit tasks in batches of 10 to avoid payload limits
+      const batchSize = 10;
+      const batches = [];
+      for (let i = 0; i < tasks.length; i += batchSize) {
+        batches.push(tasks.slice(i, i + batchSize));
+      }
+      
+      console.log(`📦 BATCHING: ${batches.length} batches of ${batchSize} tasks each`);
+      
+      let totalSubmitted = 0;
+      for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
+        const batch = batches[batchIndex];
         
-        tasks.push(taskData);
-        console.log(`📅 Month Task ${i + 1}: ${month} (depth: ${cappedDepth} for all-years coverage)`);
+        try {
+          const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', batch);
+          
+          if (taskResponse.tasks && taskResponse.tasks.length > 0) {
+            totalSubmitted += taskResponse.tasks.length;
+            console.log(`✅ Batch ${batchIndex + 1}/${batches.length}: ${taskResponse.tasks.length} tasks submitted`);
+            
+            // Log status codes for first batch to verify success
+            if (batchIndex === 0) {
+              for (const task of taskResponse.tasks) {
+                console.log(`📋 Task ${task.id}: status ${task.status_code}`);
+              }
+            }
+          }
+          
+          // Small delay between batches to be respectful
+          if (batchIndex < batches.length - 1) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+          
+        } catch (batchError) {
+          console.error(`❌ Error in batch ${batchIndex + 1}:`, batchError);
+          // Continue with next batch
+        }
       }
       
-      // Submit all 12 month tasks in a single request
-      console.log(`🚀 SUBMITTING 12 COMPREHENSIVE MONTH TASKS: Each month covers all historical years`);
-      
-      const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', tasks);
-      
-      if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
-        throw new Error('Failed to create DataForSEO TripAdvisor month-based tasks');
-      }
-      
-      const submittedTasks = taskResponse.tasks;
-      console.log(`✅ TRIPADVISOR MONTH TASKS SUBMITTED: ${submittedTasks.length} tasks created`);
-      
-      for (const task of submittedTasks) {
-        console.log(`📋 TripAdvisor Month Task ${submittedTasks.indexOf(task) + 1}: ${task.id} (status: ${task.status_code})`);
-      }
-      
-      console.log(`🎉 TRIPADVISOR COMPREHENSIVE SETUP COMPLETE: ${submittedTasks.length} month-based tasks for ${businessName}`);
+      console.log(`🎉 TRIPADVISOR COMPREHENSIVE SETUP COMPLETE: ${totalSubmitted}/${taskCount} tasks submitted for ${businessName}`);
       console.log(`📨 TripAdvisor results will be delivered to webhook (secret masked for security)`);
-      console.log(`⏱️ Expected delivery time: 5-15 minutes for comprehensive 12-month coverage`);
-      console.log(`📊 Each month partition captures ALL historical reviews for that month across all years`);
+      console.log(`⏱️ Expected delivery time: 10-30 minutes for complete 20-year historical data`);
+      console.log(`📊 Each task covers one month with explicit date filtering for maximum accuracy`);
       
       // Return empty array - reviews will be delivered via webhook
       return [];
       
     } catch (error) {
-      console.error('💥 Error in TripAdvisor month-based comprehensive setup:', error);
+      console.error('💥 Error in TripAdvisor explicit date range setup:', error);
       throw error;
     }
   }
@@ -1213,8 +1239,9 @@ export class DataForSEOService {
     }
   }
 
+
   /**
-   * Get Google reviews using single-task deep crawl approach (depth=300)
+   * Get Google reviews using single-task deep crawl approach (depth=300) - LEGACY
    * Addresses pagination issue where DataForSEO returns same newest reviews per page
    */
   async getGoogleReviewsDeepCrawl(businessId: string, businessName: string, placeId?: string, location: string = 'United States', depth: number = 300): Promise<InsertExternalReview[]> {

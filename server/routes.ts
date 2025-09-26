@@ -1852,13 +1852,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log(`🔄 Processing task ${taskId} (tag: ${taskTag})`);
         
         // Extract business ID and source from tag 
-        // Google format: business:{businessId}:chunk:{n}
-        // TripAdvisor format: ta:{urlSlug}:month:{month}:{businessId}
+        // New format: biz:{businessId}|src:{source}|from:{date}|to:{date}
+        // Legacy Google format: business:{businessId}:chunk:{n}
+        // Legacy TripAdvisor format: ta:{urlSlug}:month:{month}:{businessId}
         let businessId: string | null = null;
         let reviewSource: 'google' | 'tripadvisor' = 'google';
         
-        if (taskTag.startsWith('ta:')) {
-          // TripAdvisor month-based tag: ta:{urlSlug}:month:{month}:{businessId}
+        if (taskTag.startsWith('biz:')) {
+          // New standardized tag format: biz:{businessId}|src:{source}|from:{date}|to:{date}
+          const bizMatch = taskTag.match(/^biz:([^|]+)\|src:([^|]+)/);
+          if (bizMatch) {
+            businessId = bizMatch[1];
+            reviewSource = bizMatch[2] === 'ta' ? 'tripadvisor' : 'google';
+          }
+        } else if (taskTag.startsWith('ta:')) {
+          // Legacy TripAdvisor month-based tag: ta:{urlSlug}:month:{month}:{businessId}
           const taMatch = taskTag.match(/ta:[^:]+:month:[^:]+:([^:]+)$/);
           businessId = taMatch ? taMatch[1] : null;
           reviewSource = 'tripadvisor';
