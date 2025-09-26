@@ -1824,18 +1824,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
             businessId: syncJob.businessId,
             source: syncJob.source as 'google' | 'tripadvisor',
             sourceReviewId: review.review_id!,
-            reviewerName: review.reviewer_name || 'Anonymous',
-            reviewerAvatar: review.reviewer_image || null,
+            reviewerName: review.profile_name || review.reviewer_name || 'Anonymous',
+            reviewerAvatar: review.profile_image_url || review.reviewer_image || null,
             rating: (review.rating as any)?.value || review.rating || 3,
             reviewText: review.review_text || '',
-            reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
-            sourceUrl: review.source_url || null,
-            isApproved: false,
-            isPublished: false,
+            reviewDate: review.timestamp ? new Date(review.timestamp) : (review.review_datetime ? new Date(review.review_datetime) : new Date()),
+            sourceUrl: review.review_url || review.source_url || null,
+            isApproved: true, // Auto-approve real DataForSEO reviews
+            isPublished: true, // Auto-publish real DataForSEO reviews
             tags: [],
-            sentiment: 'neutral' as const,
-            response: null,
-            responseDate: null,
+            sentiment: ((review.rating as any)?.value || review.rating || 3) >= 4 ? 'positive' : ((review.rating as any)?.value || review.rating || 3) >= 3 ? 'neutral' : 'negative',
+            response: review.owner_answer || null,
+            responseDate: review.owner_answer ? new Date() : null,
             metadata: JSON.stringify(review)
           }));
 
