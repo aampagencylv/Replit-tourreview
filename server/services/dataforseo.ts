@@ -37,6 +37,27 @@ interface TripAdvisorReviewResponse {
 export class DataForSEOService {
   private credentials: DataForSEOCredentials;
   private gmbCredentials: GoogleMyBusinessCredentials;
+  
+  /**
+   * Simple logging utility with environment-based levels
+   * Reduces console noise in production while keeping essential info
+   */
+  private log = {
+    debug: (message: string, ...args: any[]) => {
+      if (process.env.NODE_ENV === 'development') {
+        console.log(`[DEBUG] ${message}`, ...args);
+      }
+    },
+    info: (message: string, ...args: any[]) => {
+      console.log(`[INFO] ${message}`, ...args);
+    },
+    warn: (message: string, ...args: any[]) => {
+      console.warn(`[WARN] ${message}`, ...args);
+    },
+    error: (message: string, ...args: any[]) => {
+      console.error(`[ERROR] ${message}`, ...args);
+    }
+  };
 
   /**
    * PROTECTION: Validates that working review import methods are available
@@ -55,7 +76,7 @@ export class DataForSEOService {
       }
     }
     
-    console.log('✅ PROTECTION: All critical review import methods validated');
+    this.log.debug('All critical review import methods validated');
   }
 
   /**
@@ -67,7 +88,7 @@ export class DataForSEOService {
     
     if (!process.env.REPLIT_DOMAIN) {
       if (isDevelopment) {
-        console.warn('⚠️ REPLIT_DOMAIN not set - DataForSEO webhooks will not work (development mode)');
+        this.log.warn('REPLIT_DOMAIN not set - DataForSEO webhooks will not work (development mode)');
       } else {
         throw new Error('REPLIT_DOMAIN environment variable is required for DataForSEO webhooks in production.');
       }
@@ -75,16 +96,16 @@ export class DataForSEOService {
     
     if (!process.env.DATAFORSEO_WEBHOOK_SECRET) {
       if (isDevelopment) {
-        console.warn('⚠️ DATAFORSEO_WEBHOOK_SECRET not set - webhook authentication disabled (development mode)');
+        this.log.warn('DATAFORSEO_WEBHOOK_SECRET not set - webhook authentication disabled (development mode)');
       } else {
         throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook authentication in production.');
       }
     }
     
     if (process.env.REPLIT_DOMAIN && process.env.DATAFORSEO_WEBHOOK_SECRET) {
-      console.log('✅ CONFIGURATION: DataForSEO webhook configuration validated');
+      this.log.debug('DataForSEO webhook configuration validated');
     } else if (isDevelopment) {
-      console.log('⚠️ CONFIGURATION: DataForSEO running in development mode with limited functionality');
+      this.log.warn('DataForSEO running in development mode with limited functionality');
     }
   }
 
@@ -125,7 +146,7 @@ export class DataForSEOService {
     const maxInterval = 10000; // 10 seconds max (from Python script)
     const jitter = 500; // 0.5 seconds jitter (from Python script)
 
-    console.log(`🔄 ROBUST POLLING: Starting for task ${taskId} (timeout: ${timeout}s, engine: ${searchEngine})`);
+    this.log.debug(`Starting robust polling for task ${taskId} (timeout: ${timeout}s, engine: ${searchEngine})`);
 
     while (true) {
       attempt++;
@@ -147,11 +168,11 @@ export class DataForSEOService {
         const statusCode = task?.status_code || 0;
 
         if (statusCode === 20000) {
-          console.log(`✅ ROBUST POLLING: Task ${taskId} ready (attempt ${attempt})`);
+          this.log.info(`Task ${taskId} completed after ${attempt} attempts`);
           return task;
         } else if (statusCode > 10000 && statusCode < 40000) {
           // Still processing (20100 created, 40602 in queue, etc.)
-          console.log(`⏳ ROBUST POLLING: Task ${taskId} status ${statusCode} (attempt ${attempt})`);
+          this.log.debug(`Task ${taskId} status ${statusCode} (attempt ${attempt})`);
         } else {
           // Error status
           const errorMsg = task?.status_message || 'Unknown error';
@@ -159,20 +180,20 @@ export class DataForSEOService {
           throw new Error(`DataForSEO task error: ${errorMsg}`);
         }
       } catch (error) {
-        console.warn(`⚠️ ROBUST POLLING: Attempt ${attempt} for task ${taskId} failed:`, error);
+        this.log.debug(`Polling attempt ${attempt} for task ${taskId} failed:`, error);
         // Don't throw on polling errors, continue trying
       }
 
       const elapsed = (Date.now() - start) / 1000;
       if (elapsed > timeout) {
-        console.error(`⏰ ROBUST POLLING: Timeout waiting for task ${taskId} after ${elapsed}s`);
+        this.log.error(`Timeout waiting for task ${taskId} after ${elapsed}s`);
         throw new Error(`Task ${taskId} not ready after ${timeout} seconds`);
       }
 
       // Exponential backoff with jitter (from Python script)
       const jitterAmount = Math.random() * jitter;
       const sleepTime = Math.min(interval + jitterAmount, maxInterval);
-      console.log(`💤 ROBUST POLLING: Sleeping ${sleepTime.toFixed(2)}ms before next poll`);
+      this.log.debug(`Sleeping ${sleepTime.toFixed(2)}ms before next poll`);
       await new Promise(resolve => setTimeout(resolve, sleepTime));
       
       // Exponential growth (1.8x like Python script)
@@ -263,7 +284,7 @@ export class DataForSEOService {
         tag: config.tag || `probe_${config.businessId}`,
       }];
 
-      console.log(`🔍 PROBE: Submitting ${config.source} probe task (depth=10)`);
+      this.log.debug(`Submitting ${config.source} probe task (depth=10)`);
       const probeResponse = await this.makeRequest(`business_data/${config.endpoint}/task_post`, probeTaskData);
       
       if (!probeResponse?.tasks?.[0]?.id) {
@@ -271,7 +292,7 @@ export class DataForSEOService {
       }
 
       const probeTaskId = probeResponse.tasks[0].id;
-      console.log(`✅ PROBE: Task created: ${probeTaskId}`);
+      this.log.debug(`Probe task created: ${probeTaskId}`);
 
       // Update job with probe task ID
       await storage.updateReviewSyncJob(job.id, {
@@ -296,14 +317,14 @@ export class DataForSEOService {
 
       // Extract total reviews count
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
-      console.log(`📊 PROBE: Found ${totalReviews} total reviews`);
+      this.log.info(`Probe found ${totalReviews} total reviews`);
 
       // STEP 3: Calculate full depth and run full pull
       const maxDepth = config.maxDepth || (config.source === 'google' ? 1000 : 300);
       const fullDepth = Math.min(totalReviews, maxDepth);
       
       if (fullDepth <= 10) {
-        console.log(`✅ PROBE SUFFICIENT: Only ${totalReviews} reviews, using probe results`);
+        this.log.info(`Only ${totalReviews} reviews found, using probe results`);
         // TODO: Process probe results and return count
         return { success: true, jobId: job.id, taskId: probeTaskId, reviewsImported: 0 };
       }
@@ -315,7 +336,7 @@ export class DataForSEOService {
         tag: `full_${config.businessId}`,
       }];
 
-      console.log(`🚀 FULL PULL: Creating full task (depth=${fullDepth})`);
+      this.log.debug(`Creating full task (depth=${fullDepth})`);
       const fullResponse = await this.makeRequest(`business_data/${config.endpoint}/task_post`, fullTaskData);
       
       if (!fullResponse?.tasks?.[0]?.id) {
@@ -323,7 +344,7 @@ export class DataForSEOService {
       }
 
       const fullTaskId = fullResponse.tasks[0].id;
-      console.log(`✅ FULL PULL: Task created: ${fullTaskId}`);
+      this.log.debug(`Full pull task created: ${fullTaskId}`);
 
       // Wait for full task to complete
       const fullTask = await this.waitForTask(fullTaskId, 900, config.source); // 15min for full pull
@@ -333,7 +354,7 @@ export class DataForSEOService {
       return { success: true, jobId: job.id, taskId: fullTaskId, reviewsImported: 0 };
 
     } catch (error: any) {
-      console.error(`💥 PROBE+FULL FAILED (${config.source}):`, error);
+      this.log.error(`Probe+full workflow failed (${config.source}):`, error);
       return { 
         success: false, 
         jobId: '', 
@@ -347,7 +368,7 @@ export class DataForSEOService {
   // ROBUST SYNC: Synchronous probe → full-pull based on Python script (no webhooks needed)
   async startRobustGoogleReviewsSync(businessId: string, placeId: string): Promise<{ success: boolean; jobId: string; reviewsImported: number; error?: string }> {
     try {
-      console.log(`🔥 ROBUST SYNC: Starting synchronous Google reviews import for business ${businessId}, place_id: ${placeId}`);
+      this.log.info(`Starting Google reviews sync for business ${businessId}`);
       
       // Create sync job for tracking
       const { storage } = await import('../storage');
@@ -362,7 +383,7 @@ export class DataForSEOService {
       });
       
       const locationName = await this.getLocationFromPlaceId(placeId);
-      console.log(`📍 ROBUST SYNC: Location resolved: ${locationName}`);
+      this.log.debug(`Location resolved: ${locationName}`);
       
       // STEP 1: Run probe with depth=10 (exactly like Python script)
       const probeTaskData = [{
@@ -374,7 +395,7 @@ export class DataForSEOService {
         tag: `robust_probe_${businessId}`,
       }];
       
-      console.log(`🔍 ROBUST SYNC: Submitting probe task (depth=10)`);
+      this.log.debug(`Submitting probe task (depth=10)`);
       const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', probeTaskData);
       
       if (!probeResponse?.tasks?.[0]?.id) {
@@ -382,7 +403,7 @@ export class DataForSEOService {
       }
       
       const probeTaskId = probeResponse.tasks[0].id;
-      console.log(`✅ ROBUST SYNC: Probe task created: ${probeTaskId}`);
+      this.log.debug(`Probe task created: ${probeTaskId}`);
       
       // Update job with probe task ID
       await storage.updateReviewSyncJob(job.id, {
@@ -401,13 +422,13 @@ export class DataForSEOService {
       
       // Extract total reviews count (like Python script)
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
-      console.log(`📊 ROBUST SYNC: Probe found ${totalReviews} total reviews`);
+      this.log.info(`Probe found ${totalReviews} total reviews`);
       
       // STEP 3: Calculate full depth and run full pull (exactly like Python script)
       const fullDepth = Math.min(totalReviews, 500); // Cap at 500 to avoid huge costs
       const roundedDepth = Math.ceil(fullDepth / 10) * 10; // Round up to billing unit (like Python)
       
-      console.log(`📈 ROBUST SYNC: Will pull ${roundedDepth} reviews (rounded for billing)`);
+      this.log.info(`Will pull ${roundedDepth} reviews (rounded for billing)`);
       
       const fullPullTaskData = [{
         place_id: placeId,
@@ -418,7 +439,7 @@ export class DataForSEOService {
         tag: `robust_fullpull_${businessId}`,
       }];
       
-      console.log(`🚀 ROBUST SYNC: Submitting full-pull task (depth=${roundedDepth})`);
+      this.log.debug(`Submitting full-pull task (depth=${roundedDepth})`);
       const fullPullResponse = await this.makeRequest('business_data/google/reviews/task_post', fullPullTaskData);
       
       if (!fullPullResponse?.tasks?.[0]?.id) {
@@ -426,7 +447,7 @@ export class DataForSEOService {
       }
       
       const fullPullTaskId = fullPullResponse.tasks[0].id;
-      console.log(`✅ ROBUST SYNC: Full-pull task created: ${fullPullTaskId}`);
+      this.log.debug(`Full-pull task created: ${fullPullTaskId}`);
       
       // STEP 4: Wait for full-pull to complete (robust polling with longer timeout)
       const fullPullTask = await this.waitForTask(fullPullTaskId, 900); // 15 min timeout for full pull
@@ -450,7 +471,7 @@ export class DataForSEOService {
       
       let newReviewsCount = 0;
       
-      console.log(`💾 ROBUST SYNC: Processing ${reviews.length} reviews, ${existingReviewIds.size} already exist`);
+      this.log.info(`Processing ${reviews.length} reviews, ${existingReviewIds.size} already exist`);
       
       for (const review of reviews) {
         const reviewId = review.review_id || review.reviewId;
@@ -474,7 +495,7 @@ export class DataForSEOService {
           existingReviewIds.add(reviewId);
           newReviewsCount++;
         } catch (error) {
-          console.warn(`⚠️ ROBUST SYNC: Failed to save review ${reviewId}:`, error);
+          this.log.warn(`Failed to save review ${reviewId}:`, error);
         }
       }
       
@@ -486,7 +507,7 @@ export class DataForSEOService {
         completedAt: new Date(),
       });
       
-      console.log(`🎉 ROBUST SYNC COMPLETE: Job ${job.id} - Found ${reviews.length}, Imported ${newReviewsCount} new reviews`);
+      this.log.info(`Robust sync complete: Job ${job.id} - Found ${reviews.length}, Imported ${newReviewsCount} new reviews`);
       return { 
         success: true, 
         jobId: job.id, 
@@ -494,7 +515,7 @@ export class DataForSEOService {
       };
       
     } catch (error: any) {
-      console.error('🚨 ROBUST SYNC FAILED:', error);
+      this.log.error('Robust sync failed:', error);
       return { 
         success: false, 
         jobId: '', 
@@ -507,7 +528,7 @@ export class DataForSEOService {
   // DATAFORSEO PROBE → FULL-PULL: Official workflow as specified in their documentation
   async startGoogleReviewsSync(businessId: string, businessName: string, placeId?: string, depth: number = 50): Promise<{ jobId: string; taskId: string }> {
     try {
-      console.log(`🚀 DATAFORSEO PROBE → FULL-PULL: Starting official workflow for ${businessName}`);
+      this.log.info(`Starting DataForSEO probe-full-pull workflow for ${businessName}`);
       
       if (!placeId) {
         throw new Error('place_id is required for DataForSEO probe → full-pull workflow');
@@ -556,7 +577,7 @@ export class DataForSEOService {
         })
       });
 
-      console.log(`✅ PROBE TASK: ${probeTaskId} created, job ${syncJob.id} - webhook will trigger full-pull`);
+      this.log.info(`Probe task ${probeTaskId} created, job ${syncJob.id} - webhook will trigger full-pull`);
       return { jobId: syncJob.id, taskId: probeTaskId };
       
     } catch (error) {
@@ -686,7 +707,7 @@ export class DataForSEOService {
         status: 'pending',
         requestedAt: new Date()
       });
-      console.log(`✅ Sync job created: ${syncJob.id} tracking task ${taskId}`);
+      this.log.debug(`Sync job created: ${syncJob.id} tracking task ${taskId}`);
       
       // DataForSEO guidance: larger depth needs more time, use postback for production
       const maxAttempts = depth <= 50 ? 20 : 40; // Up to 8 minutes for large calls
@@ -754,7 +775,7 @@ export class DataForSEOService {
       return [];
 
     } catch (error) {
-      console.error(`💥 DataForSEO API error (depth ${depth}):`, error);
+      this.log.error(`DataForSEO API error (depth ${depth}):`, error);
       return [];
     }
   }
@@ -842,7 +863,7 @@ export class DataForSEOService {
       };
       
     } catch (error) {
-      console.error(`💥 Error in comprehensive Google review sync:`, error);
+      this.log.error(`Error in comprehensive Google review sync:`, error);
       return {
         quickReviews: [],
         batchProcessingStarted: false,
@@ -899,7 +920,7 @@ export class DataForSEOService {
       console.log(`🎉 Background batch processing completed for ${businessName}!`);
       
     } catch (error) {
-      console.error(`💥 Error in background batch processing:`, error);
+      this.log.error(`Error in background batch processing:`, error);
     }
   }
 
@@ -1457,7 +1478,7 @@ export class DataForSEOService {
       };
       
     } catch (error: any) {
-      console.error('🚨 ROBUST TRIPADVISOR SYNC FAILED:', error);
+      this.log.error('Robust TripAdvisor sync failed:', error);
       return { 
         success: false, 
         jobId: '', 
@@ -1591,7 +1612,7 @@ export class DataForSEOService {
       return null;
       
     } catch (error) {
-      console.error(`💥 Error in metadata discovery:`, error);
+      this.log.error(`Error in metadata discovery:`, error);
       return null;
     }
   }
