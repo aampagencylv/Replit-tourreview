@@ -891,17 +891,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
           taskSource = taskResult.source;
           console.log(`✅ Google task created: ${taskResult.taskId}`);
         } else if (source === 'tripadvisor') {
-          console.log('🚀 Creating TripAdvisor reviews tasks with task ID tracking');
-          const taskResult = await dataForSEOService.createTripAdvisorReviewsTasks(
+          console.log('🚀 Creating TripAdvisor chunked sync with task ID tracking');
+          const taskResult = await dataForSEOService.startTripAdvisorReviewsSync(
             req.params.businessId, 
             business.name, 
             business.tripadvisorReviewUrl || undefined,
-            'United States',
-            500 // Target comprehensive reviews
+            'United States'
           );
-          taskIds = taskResult.taskIds;
-          taskSource = taskResult.source;
-          console.log(`✅ TripAdvisor tasks created: ${taskResult.taskIds.length} tasks`);
+          taskIds = [taskResult.taskId];
+          taskSource = 'tripadvisor';
+          console.log(`✅ TripAdvisor chunked sync started: ${taskResult.taskId}`);
         }
 
         // CRITICAL FIX: Save task IDs to sync job for webhook processing
