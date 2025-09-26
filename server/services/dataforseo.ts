@@ -1113,6 +1113,233 @@ export class DataForSEOService {
     }
   }
 
+  // ROBUST POLLING: TripAdvisor reviews sync using direct polling (no webhooks)
+  async startRobustTripAdvisorReviewsSync(businessId: string, businessName: string, tripadvisorUrl?: string, location: string = 'United States'): Promise<{ success: boolean; jobId: string; reviewsImported: number; error?: string }> {
+    try {
+      console.log(`🔥 ROBUST TRIPADVISOR SYNC: Starting synchronous TripAdvisor reviews import for business ${businessId}`);
+      
+      // Create sync job for tracking
+      const { storage } = await import('../storage');
+      const job = await storage.createReviewSyncJob({
+        businessId,
+        source: 'tripadvisor',
+        status: 'pending',
+        requestedAt: new Date(),
+        dataforSeoTaskId: null,
+        taskDepth: 10, // Start with probe depth
+        maxPollingMinutes: 45, // Time budget like Google implementation
+      });
+      
+      // STEP 1: Run probe with depth=10 to get total count
+      const probeTaskData = [{
+        ...(tripadvisorUrl ? 
+          { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
+          { keyword: businessName }
+        ),
+        location_name: location,
+        language_name: "English",
+        depth: 10, // Probe to get total count
+        sort_by: "most_recent",
+        tag: `robust_ta_probe_${businessId}`,
+      }];
+      
+      console.log(`🔍 ROBUST TRIPADVISOR SYNC: Submitting probe task (depth=10)`);
+      const probeResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', probeTaskData);
+      
+      if (!probeResponse?.tasks?.[0]?.id) {
+        throw new Error('Failed to create TripAdvisor probe task');
+      }
+      
+      const probeTaskId = probeResponse.tasks[0].id;
+      console.log(`✅ ROBUST TRIPADVISOR SYNC: Probe task created: ${probeTaskId}`);
+      
+      // Update job with probe task ID
+      await storage.updateReviewSyncJob(job.id, {
+        dataforSeoTaskId: probeTaskId,
+        status: 'running',
+        startedAt: new Date(),
+      });
+      
+      // STEP 2: Wait for probe to complete using robust polling
+      const probeTask = await this.waitForTask(probeTaskId, 120); // 2 min timeout for probe
+      const probeResult = probeTask.result?.[0];
+      
+      if (!probeResult) {
+        throw new Error('Probe task completed but returned no result');
+      }
+      
+      // Extract total reviews count
+      const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
+      console.log(`📊 ROBUST TRIPADVISOR SYNC: Probe found ${totalReviews} total reviews`);
+      
+      // STEP 3: Calculate full depth and run full pull
+      const fullDepth = Math.min(Math.ceil(totalReviews / 10) * 10, 2000); // Round to billing units, cap at 2000
+      
+      if (fullDepth > 10) {
+        console.log(`🎯 ROBUST TRIPADVISOR SYNC: Starting full pull for ${fullDepth} reviews`);
+        
+        const fullTaskData = [{
+          ...(tripadvisorUrl ? 
+            { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
+            { keyword: businessName }
+          ),
+          location_name: location,
+          language_name: "English",
+          depth: fullDepth,
+          sort_by: "most_recent",
+          tag: `robust_ta_full_${businessId}`,
+        }];
+        
+        const fullResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', fullTaskData);
+        
+        if (!fullResponse?.tasks?.[0]?.id) {
+          throw new Error('Failed to create TripAdvisor full task');
+        }
+        
+        const fullTaskId = fullResponse.tasks[0].id;
+        console.log(`🚀 ROBUST TRIPADVISOR SYNC: Full task created: ${fullTaskId}`);
+        
+        // Update job to track full task
+        await storage.updateReviewSyncJob(job.id, {
+          dataforSeoTaskId: fullTaskId,
+        });
+        
+        // STEP 4: Wait for full task to complete
+        const fullTask = await this.waitForTask(fullTaskId, 600); // 10 min timeout for full pull
+        const fullResult = fullTask.result?.[0];
+        
+        if (fullResult?.items) {
+          const reviews = fullResult.items;
+          console.log(`📥 ROBUST TRIPADVISOR SYNC: Processing ${reviews.length} reviews`);
+          
+          // Process reviews with corrected field mappings
+          const processedReviews = reviews
+            .filter((review: any) => review.review_id)
+            .map((review: any): InsertExternalReview => ({
+              businessId: businessId,
+              source: 'tripadvisor',
+              sourceReviewId: review.review_id!,
+              reviewerName: review.profile_name || 'Anonymous', // ✅ Fixed: Use profile_name
+              reviewerAvatar: review.profile_image_url || null, // ✅ Fixed: Use profile_image_url
+              rating: (review.rating as any)?.value || review.rating || 3,
+              reviewText: review.review_text || '',
+              reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(), // ✅ Fixed: Use timestamp
+              sourceUrl: review.review_url || null, // ✅ Fixed: Use review_url
+              isApproved: false,
+              isPublished: false,
+              tags: [],
+              sentiment: this.determineSentiment((review.rating as any)?.value || review.rating || 3),
+              response: null,
+              responseDate: null,
+              metadata: JSON.stringify(review)
+            }));
+          
+          // Save reviews to database with deduplication
+          const existingReviews = await storage.getExternalReviews(businessId);
+          const existingIds = new Set(existingReviews.map(r => r.sourceReviewId));
+          const newReviews = processedReviews.filter(r => !existingIds.has(r.sourceReviewId));
+          
+          console.log(`💾 ROBUST TRIPADVISOR SYNC: Processing ${reviews.length} reviews, ${newReviews.length} are new`);
+          
+          if (newReviews.length > 0) {
+            await storage.bulkCreateExternalReviews(newReviews);
+          }
+          
+          // Mark job as completed
+          await storage.updateReviewSyncJob(job.id, {
+            status: 'completed',
+            reviewsFound: reviews.length,
+            reviewsImported: newReviews.length,
+            completedAt: new Date()
+          });
+          
+          console.log(`🎉 ROBUST TRIPADVISOR SYNC COMPLETE: Job ${job.id} - Found ${reviews.length}, Imported ${newReviews.length} new reviews`);
+          return { 
+            success: true, 
+            jobId: job.id, 
+            reviewsImported: newReviews.length 
+          };
+        }
+      } else {
+        // Use probe results if total is small
+        const reviews = probeResult.items || [];
+        console.log(`📥 ROBUST TRIPADVISOR SYNC: Using probe results (${reviews.length} reviews)`);
+        
+        if (reviews.length > 0) {
+          // Process reviews with corrected field mappings
+          const processedReviews = reviews
+            .filter((review: any) => review.review_id)
+            .map((review: any): InsertExternalReview => ({
+              businessId: businessId,
+              source: 'tripadvisor',
+              sourceReviewId: review.review_id!,
+              reviewerName: review.profile_name || 'Anonymous', // ✅ Fixed: Use profile_name
+              reviewerAvatar: review.profile_image_url || null, // ✅ Fixed: Use profile_image_url
+              rating: (review.rating as any)?.value || review.rating || 3,
+              reviewText: review.review_text || '',
+              reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(), // ✅ Fixed: Use timestamp
+              sourceUrl: review.review_url || null, // ✅ Fixed: Use review_url
+              isApproved: false,
+              isPublished: false,
+              tags: [],
+              sentiment: this.determineSentiment((review.rating as any)?.value || review.rating || 3),
+              response: null,
+              responseDate: null,
+              metadata: JSON.stringify(review)
+            }));
+          
+          // Save reviews to database with deduplication
+          const existingReviews = await storage.getExternalReviews(businessId);
+          const existingIds = new Set(existingReviews.map(r => r.sourceReviewId));
+          const newReviews = processedReviews.filter(r => !existingIds.has(r.sourceReviewId));
+          
+          if (newReviews.length > 0) {
+            await storage.bulkCreateExternalReviews(newReviews);
+          }
+          
+          // Mark job as completed
+          await storage.updateReviewSyncJob(job.id, {
+            status: 'completed',
+            reviewsFound: reviews.length,
+            reviewsImported: newReviews.length,
+            completedAt: new Date()
+          });
+          
+          console.log(`🎉 ROBUST TRIPADVISOR SYNC COMPLETE: Job ${job.id} - Found ${reviews.length}, Imported ${newReviews.length} new reviews`);
+          return { 
+            success: true, 
+            jobId: job.id, 
+            reviewsImported: newReviews.length 
+          };
+        }
+      }
+      
+      // No reviews found case
+      await storage.updateReviewSyncJob(job.id, {
+        status: 'completed',
+        reviewsFound: 0,
+        reviewsImported: 0,
+        completedAt: new Date()
+      });
+      
+      console.log(`🎉 ROBUST TRIPADVISOR SYNC COMPLETE: Job ${job.id} - No reviews found`);
+      return { 
+        success: true, 
+        jobId: job.id, 
+        reviewsImported: 0 
+      };
+      
+    } catch (error: any) {
+      console.error('🚨 ROBUST TRIPADVISOR SYNC FAILED:', error);
+      return { 
+        success: false, 
+        jobId: '', 
+        reviewsImported: 0, 
+        error: error.message 
+      };
+    }
+  }
+
   private determineSentiment(rating: number): string {
     if (rating >= 4) return 'positive';
     if (rating >= 3) return 'neutral';
