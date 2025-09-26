@@ -1,11 +1,48 @@
 import express, { type Request, Response, NextFunction } from "express";
+import session from "express-session";
+import connectPgSimple from "connect-pg-simple";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { storage } from "./storage";
 
 const app = express();
+
+// Trust proxy in production for secure cookies behind reverse proxy
+if (process.env.NODE_ENV === 'production') {
+  app.set('trust proxy', 1);
+}
+
 app.use(express.json({ limit: '200mb' })); // Increased for DataForSEO webhook payloads
 app.use(express.urlencoded({ extended: false, limit: '200mb' }));
+
+// Session management
+const PgSession = connectPgSimple(session);
+
+// Session store configuration with fallback
+const sessionStore = process.env.DATABASE_URL 
+  ? new PgSession({
+      conString: process.env.DATABASE_URL,
+      tableName: 'user_sessions',
+      createTableIfMissing: true,
+    })
+  : new session.MemoryStore(); // Fallback for development without DB
+
+if (!process.env.DATABASE_URL) {
+  console.warn('DATABASE_URL not set - using in-memory session store (not recommended for production)');
+}
+
+app.use(session({
+  store: sessionStore,
+  secret: process.env.SESSION_SECRET || 'dev-secret-change-in-production',
+  resave: false,
+  saveUninitialized: false,
+  cookie: {
+    secure: process.env.NODE_ENV === 'production', // Enable secure cookies in production
+    httpOnly: true,
+    maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    sameSite: 'strict', // CSRF protection
+  },
+}));
 
 
 (async () => {

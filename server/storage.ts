@@ -10,8 +10,9 @@ import {
   type ReviewWidget, type InsertReviewWidget,
   type ReviewSyncJob, type InsertReviewSyncJob,
   type GoogleOAuthToken, type InsertGoogleOAuthToken,
+  type User, type InsertUser,
   businesses, campaigns, testimonials, thankYouVideos, contacts, testimonialRequests, automationSchedules,
-  externalReviews, reviewWidgets, reviewSyncJobs, googleOAuthTokens
+  externalReviews, reviewWidgets, reviewSyncJobs, googleOAuthTokens, users
 } from "@shared/schema";
 import { randomUUID } from "crypto";
 import { drizzle } from "drizzle-orm/neon-http";
@@ -19,10 +20,18 @@ import { neon } from "@neondatabase/serverless";
 import { eq, and, sql } from "drizzle-orm";
 
 export interface IStorage {
+  // User methods
+  getUser(id: string): Promise<User | undefined>;
+  getUserByEmail(email: string): Promise<User | undefined>;
+  createUser(user: InsertUser & { passwordHash: string }): Promise<User>;
+  updateUser(id: string, updates: Partial<User>): Promise<User | undefined>;
+  updateUserPassword(id: string, passwordHash: string): Promise<void>;
+  
   // Business methods
   getBusiness(id: string): Promise<Business | undefined>;
   getBusinessByEmail(email: string): Promise<Business | undefined>;
   getAllBusinesses(): Promise<Business[]>;
+  getBusinessesByUser(userId: string): Promise<Business[]>;
   createBusiness(business: InsertBusiness): Promise<Business>;
   updateBusiness(id: string, updates: Partial<Business>): Promise<Business | undefined>;
   
@@ -117,10 +126,40 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
+  // User methods
+  async getUser(id: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users).where(eq(users.id, id)).limit(1);
+    return result[0];
+  }
+
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users).where(eq(users.email, email)).limit(1);
+    return result[0];
+  }
+
+  async createUser(userData: InsertUser & { passwordHash: string }): Promise<User> {
+    const { password, ...userDataWithoutPassword } = userData as any;
+    const result = await this.db.insert(users).values(userDataWithoutPassword).returning();
+    return result[0];
+  }
+
+  async updateUser(id: string, updates: Partial<User>): Promise<User | undefined> {
+    const result = await this.db.update(users).set(updates).where(eq(users.id, id)).returning();
+    return result[0];
+  }
+
+  async updateUserPassword(id: string, passwordHash: string): Promise<void> {
+    await this.db.update(users).set({ passwordHash }).where(eq(users.id, id));
+  }
+
   // Business methods
   async getBusiness(id: string): Promise<Business | undefined> {
     const result = await this.db.select().from(businesses).where(eq(businesses.id, id)).limit(1);
     return result[0];
+  }
+
+  async getBusinessesByUser(userId: string): Promise<Business[]> {
+    return await this.db.select().from(businesses).where(eq(businesses.userId, userId));
   }
 
   async getBusinessByEmail(email: string): Promise<Business | undefined> {
@@ -502,6 +541,7 @@ export class DatabaseStorage implements IStorage {
 }
 
 export class MemStorage implements IStorage {
+  private users: Map<string, User>;
   protected businesses: Map<string, Business>;
   protected campaigns: Map<string, Campaign>;
   private testimonials: Map<string, Testimonial>;
@@ -516,6 +556,7 @@ export class MemStorage implements IStorage {
   private oauthStates: Map<string, { businessId: string; timestamp: number; nonce: string }>;
 
   constructor() {
+    this.users = new Map();
     this.businesses = new Map();
     this.campaigns = new Map();
     this.testimonials = new Map();
@@ -530,9 +571,56 @@ export class MemStorage implements IStorage {
     this.oauthStates = new Map();
   }
 
+  // User methods
+  async getUser(id: string): Promise<User | undefined> {
+    return this.users.get(id);
+  }
+
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    return Array.from(this.users.values()).find((user) => user.email === email);
+  }
+
+  async createUser(userData: InsertUser & { passwordHash: string }): Promise<User> {
+    const id = randomUUID();
+    const { password, ...userDataWithoutPassword } = userData as any;
+    const user: User = {
+      ...userDataWithoutPassword,
+      id,
+      isEmailVerified: false,
+      emailVerificationToken: null,
+      resetPasswordToken: null,
+      resetPasswordExpires: null,
+      lastLoginAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.users.set(id, user);
+    return user;
+  }
+
+  async updateUser(id: string, updates: Partial<User>): Promise<User | undefined> {
+    const user = this.users.get(id);
+    if (!user) return undefined;
+    
+    const updatedUser = { ...user, ...updates, updatedAt: new Date() };
+    this.users.set(id, updatedUser);
+    return updatedUser;
+  }
+
+  async updateUserPassword(id: string, passwordHash: string): Promise<void> {
+    const user = this.users.get(id);
+    if (user) {
+      this.users.set(id, { ...user, passwordHash, updatedAt: new Date() });
+    }
+  }
+
   // Business methods
   async getBusiness(id: string): Promise<Business | undefined> {
     return this.businesses.get(id);
+  }
+
+  async getBusinessesByUser(userId: string): Promise<Business[]> {
+    return Array.from(this.businesses.values()).filter((business) => business.userId === userId);
   }
 
   async getBusinessByEmail(email: string): Promise<Business | undefined> {

@@ -13,14 +13,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { useBusinessContext } from "@/contexts/BusinessContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { useState } from "react";
 
 export function BusinessSelector() {
-  const { selectedBusiness, allBusinesses, isLoadingBusinesses, switchToBusiness } = useBusinessContext();
+  const { currentBusiness, businesses, isLoading, switchToBusiness } = useAuth();
   const [open, setOpen] = useState(false);
 
-  if (isLoadingBusinesses) {
+  if (isLoading) {
     return (
       <div className="flex items-center space-x-2">
         <Building2 className="h-4 w-4" />
@@ -29,7 +29,7 @@ export function BusinessSelector() {
     );
   }
 
-  if (!selectedBusiness) {
+  if (!currentBusiness) {
     return (
       <div className="flex items-center space-x-2 text-muted-foreground">
         <Building2 className="h-4 w-4" />
@@ -50,7 +50,7 @@ export function BusinessSelector() {
         >
           <div className="flex items-center space-x-2 truncate">
             <Building2 className="h-4 w-4 shrink-0" />
-            <span className="truncate">{selectedBusiness.name}</span>
+            <span className="truncate">{currentBusiness.name}</span>
           </div>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
@@ -60,7 +60,7 @@ export function BusinessSelector() {
           <CommandInput placeholder="Search businesses..." />
           <CommandEmpty>No business found.</CommandEmpty>
           <CommandGroup>
-            {allBusinesses.map((business) => (
+            {businesses.map((business) => (
               <CommandItem
                 key={business.id}
                 value={business.name}
@@ -73,7 +73,7 @@ export function BusinessSelector() {
                 <Check
                   className={cn(
                     "mr-2 h-4 w-4",
-                    selectedBusiness.id === business.id ? "opacity-100" : "opacity-0"
+                    currentBusiness.id === business.id ? "opacity-100" : "opacity-0"
                   )}
                 />
                 <div className="flex flex-col">

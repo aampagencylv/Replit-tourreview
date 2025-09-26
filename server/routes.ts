@@ -5,6 +5,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { storage } from "./storage";
 import { 
   insertBusinessSchema, 
@@ -15,8 +16,11 @@ import {
   insertTestimonialRequestSchema,
   insertAutomationScheduleSchema,
   insertExternalReviewSchema,
-  insertReviewSyncJobSchema
+  insertReviewSyncJobSchema,
+  insertUserSchema,
+  loginUserSchema
 } from "@shared/schema";
+import { z } from "zod";
 import { sendTestimonialNotification, sendTestimonialRequest } from "./services/resend";
 import { dataForSEOService } from "./services/dataforseo";
 import { googlePlacesService, type BusinessSearchResult } from "./services/google-places";
@@ -59,24 +63,216 @@ if (!fs.existsSync('uploads')) {
   fs.mkdirSync('uploads');
 }
 
+// Authentication middleware to check if user is logged in
+function requireAuth(req: any, res: any, next: any) {
+  if (req.session?.userId) {
+    next();
+  } else {
+    res.status(401).json({ message: 'Authentication required' });
+  }
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Serve uploaded files
   app.use('/uploads', express.static('uploads'));
 
-  // Business routes
-  // Get all businesses
-  app.get('/api/businesses', async (req, res) => {
+  // Authentication routes
+  app.post('/api/auth/signup', async (req, res) => {
     try {
-      const businesses = await storage.getAllBusinesses();
+      const { email, password, firstName, lastName, businessName } = insertUserSchema.extend({
+        businessName: z.string().min(1, "Business name is required")
+      }).parse(req.body);
+
+      // Check if user already exists
+      const existingUser = await storage.getUserByEmail(email);
+      if (existingUser) {
+        return res.status(400).json({ message: 'User already exists with this email' });
+      }
+
+      // Hash password
+      const passwordHash = await bcrypt.hash(password, 12);
+
+      // Create user
+      const user = await storage.createUser({
+        email,
+        firstName,
+        lastName,
+        password: '', // This gets stripped out in the implementation
+        passwordHash,
+      });
+
+      // Create initial business for the user
+      const business = await storage.createBusiness({
+        userId: user.id,
+        name: businessName,
+        email: email,
+        ratingThreshold: 4,
+        ratingStyle: 'emoji',
+        googleReviewCount: 0,
+        tripadvisorReviewCount: 0,
+        lastGoogleSyncCount: 0,
+        lastTripAdvisorSyncCount: 0,
+      });
+
+      // Log user in with session regeneration (prevent session fixation)
+      req.session.regenerate((err) => {
+        if (err) {
+          console.error('Session regeneration error:', err);
+          return res.status(500).json({ message: 'Login failed' });
+        }
+        
+        (req.session as any).userId = user.id;
+        (req.session as any).businessId = business.id;
+        
+        req.session.save((err) => {
+          if (err) {
+            console.error('Session save error:', err);
+            return res.status(500).json({ message: 'Login failed' });
+          }
+          
+          res.json({ 
+            user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName },
+            business: business,
+            message: 'Account created successfully' 
+          });
+        });
+      });
+    } catch (error: any) {
+      console.error('Signup error:', error);
+      res.status(400).json({ message: error.message || 'Failed to create account' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      const { email, password } = loginUserSchema.parse(req.body);
+
+      // Find user
+      const user = await storage.getUserByEmail(email);
+      if (!user) {
+        return res.status(400).json({ message: 'Invalid email or password' });
+      }
+
+      // Check password
+      const validPassword = await bcrypt.compare(password, user.passwordHash);
+      if (!validPassword) {
+        return res.status(400).json({ message: 'Invalid email or password' });
+      }
+
+      // Update last login
+      await storage.updateUser(user.id, { lastLoginAt: new Date() });
+
+      // Get user's businesses
+      const businesses = await storage.getBusinessesByUser(user.id);
+      const defaultBusiness = businesses[0];
+
+      // Log user in with session regeneration (prevent session fixation)
+      req.session.regenerate((err) => {
+        if (err) {
+          console.error('Session regeneration error:', err);
+          return res.status(500).json({ message: 'Login failed' });
+        }
+        
+        (req.session as any).userId = user.id;
+        (req.session as any).businessId = defaultBusiness?.id;
+        
+        req.session.save((err) => {
+          if (err) {
+            console.error('Session save error:', err);
+            return res.status(500).json({ message: 'Login failed' });
+          }
+          
+          res.json({ 
+            user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName },
+            businesses: businesses,
+            defaultBusiness: defaultBusiness,
+            message: 'Logged in successfully' 
+          });
+        });
+      });
+    } catch (error: any) {
+      console.error('Login error:', error);
+      res.status(400).json({ message: error.message || 'Failed to log in' });
+    }
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    req.session?.destroy((err) => {
+      if (err) {
+        return res.status(500).json({ message: 'Failed to log out' });
+      }
+      res.json({ message: 'Logged out successfully' });
+    });
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    if (!(req.session as any)?.userId) {
+      return res.status(401).json({ message: 'Not authenticated' });
+    }
+
+    try {
+      const user = await storage.getUser((req.session as any).userId);
+      if (!user) {
+        return res.status(401).json({ message: 'User not found' });
+      }
+
+      const businesses = await storage.getBusinessesByUser(user.id);
+      const currentBusinessId = (req.session as any)?.businessId;
+      const currentBusiness = businesses.find(b => b.id === currentBusinessId) || businesses[0];
+
+      res.json({ 
+        user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName },
+        businesses: businesses,
+        currentBusiness: currentBusiness 
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  // Business routes
+  // Get user's businesses only (protected route)
+  app.get('/api/businesses', requireAuth, async (req, res) => {
+    try {
+      const userId = (req.session as any).userId;
+      const businesses = await storage.getBusinessesByUser(userId);
       res.json(businesses);
     } catch (error: any) {
       res.status(500).json({ message: error.message });
     }
   });
 
-  app.post('/api/businesses', async (req, res) => {
+  // Switch business endpoint
+  app.post('/api/auth/switch-business', requireAuth, async (req, res) => {
+    try {
+      const { businessId } = req.body;
+      const userId = (req.session as any).userId;
+      
+      // Verify the business belongs to the user
+      const business = await storage.getBusiness(businessId);
+      if (!business || business.userId !== userId) {
+        return res.status(403).json({ message: 'Business not found or access denied' });
+      }
+      
+      // Update session
+      (req.session as any).businessId = businessId;
+      
+      res.json({ 
+        currentBusiness: business,
+        message: 'Business switched successfully' 
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
+  app.post('/api/businesses', requireAuth, async (req, res) => {
     try {
       const businessData = insertBusinessSchema.parse(req.body);
+      const userId = (req.session as any).userId;
+      
+      // Ensure business is linked to authenticated user
+      businessData.userId = userId;
       
       // AUTO-EXTRACT PLACE_ID: If Google Review URL is provided during creation, extract place_id automatically
       if (businessData.googleReviewUrl && businessData.googleReviewUrl.trim()) {
