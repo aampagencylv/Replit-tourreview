@@ -936,6 +936,10 @@ export class MemStorage implements IStorage {
     return this.reviewSyncJobs.get(id);
   }
 
+  async getReviewSyncJobs(): Promise<ReviewSyncJob[]> {
+    return Array.from(this.reviewSyncJobs.values());
+  }
+
   async getReviewSyncJobsByBusiness(businessId: string): Promise<ReviewSyncJob[]> {
     return Array.from(this.reviewSyncJobs.values()).filter(
       (job) => job.businessId === businessId
@@ -945,8 +949,9 @@ export class MemStorage implements IStorage {
   async createReviewSyncJob(insertJob: InsertReviewSyncJob): Promise<ReviewSyncJob> {
     const id = randomUUID();
     const job: ReviewSyncJob = {
-      ...insertJob,
       id,
+      businessId: insertJob.businessId,
+      source: insertJob.source,
       status: insertJob.status ?? 'pending',
       errorMessage: insertJob.errorMessage ?? null,
       reviewsFound: insertJob.reviewsFound ?? null,
@@ -954,6 +959,11 @@ export class MemStorage implements IStorage {
       startedAt: insertJob.startedAt ?? null,
       completedAt: insertJob.completedAt ?? null,
       nextSyncAt: insertJob.nextSyncAt ?? null,
+      taskDepth: insertJob.taskDepth ?? null,
+      maxPollingMinutes: insertJob.maxPollingMinutes ?? null,
+      dataforSeoTaskId: null,
+      pollingStartedAt: null,
+      lastPolledAt: null,
       createdAt: new Date(),
     };
     this.reviewSyncJobs.set(id, job);
@@ -1031,7 +1041,7 @@ export class MemStorage implements IStorage {
 
   async cleanupExpiredOAuthStates(): Promise<void> {
     const now = Date.now();
-    for (const [state, data] of this.oauthStates.entries()) {
+    for (const [state, data] of Array.from(this.oauthStates.entries())) {
       if (now - data.timestamp > 10 * 60 * 1000) {
         this.oauthStates.delete(state);
       }
@@ -1039,168 +1049,5 @@ export class MemStorage implements IStorage {
   }
 }
 
-// Create storage with demo data
-class InitializedMemStorage extends MemStorage {
-  constructor() {
-    super();
-    
-    // Create demo data synchronously
-    const demoBusiness: Business = {
-      id: 'demo-business-123',
-      name: 'Vegas Jeep Tours',
-      email: 'demo@example.com',
-      serviceTypes: ['Tours', 'Adventures'],
-      webhookUrl: null,
-      googleReviewUrl: 'https://g.page/r/CTGoKI6yd4tvEBM/review',
-      tripadvisorReviewUrl: 'https://www.tripadvisor.com/UserReviewEdit-g45963-d14068149-Vegas_Jeep_Tours-Las_Vegas_Nevada.html',
-      ratingThreshold: 4,
-      ratingStyle: 'emoji',
-      // Initialize tracking fields for demo business with actual Vegas Jeep Tours data
-      placeId: 'ChIJcakwmpjFyIARBtuYd51dmG0', // Real Vegas Jeep Tours Place ID
-      googleReviewCount: 207, // Actual review count from Google Places
-      tripadvisorReviewCount: 0,
-      lastSyncDate: new Date('2025-09-25T03:15:00Z'),
-      lastGoogleSyncCount: 0,
-      lastTripAdvisorSyncCount: 0,
-      createdAt: new Date(),
-    };
-
-    const demoCampaign: Campaign = {
-      id: 'demo-campaign-123',
-      businessId: 'demo-business-123',
-      name: 'VSR Demo Campaign',
-      description: 'Demo campaign for testing VSR-style flow',
-      serviceType: 'Tours',
-      requestVideoUrl: '/demo-video.mp4',
-      logoUrl: null,
-      isActive: true,
-      thankYouVideoUrl: null,
-      responseCount: 0,
-      createdAt: new Date(),
-    };
-
-    this.businesses.set('demo-business-123', demoBusiness);
-    this.campaigns.set('demo-campaign-123', demoCampaign);
-    
-    // Add sample reviews to demonstrate the system working
-    const sampleReviews = [
-      {
-        id: 'review-1',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'google-review-1',
-        reviewerName: 'John Smith',
-        reviewerAvatar: null,
-        rating: 5,
-        reviewText: 'Amazing jeep tour! The guides were fantastic and the scenery was breathtaking. Highly recommend for anyone visiting Vegas!',
-        reviewDate: new Date('2025-09-20T10:30:00Z'),
-        sourceUrl: 'https://maps.google.com/review1',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: null,
-        responseDate: null,
-        metadata: '{"test": true}',
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'review-2',
-        businessId: 'demo-business-123',
-        source: 'tripadvisor',
-        sourceReviewId: 'tripadvisor-review-1',
-        reviewerName: 'Sarah Johnson',
-        reviewerAvatar: null,
-        rating: 4,
-        reviewText: 'Great experience overall. The tour was well organized and our guide was very knowledgeable about the area.',
-        reviewDate: new Date('2025-09-18T14:15:00Z'),
-        sourceUrl: 'https://tripadvisor.com/review2',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: 'Thank you Sarah! We\'re thrilled you enjoyed the tour and found our guide knowledgeable.',
-        responseDate: new Date('2025-09-19T09:00:00Z'),
-        metadata: '{"test": true}',
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'review-3',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'google-review-2',
-        reviewerName: 'Mike Davis',
-        reviewerAvatar: null,
-        rating: 5,
-        reviewText: 'Absolutely incredible adventure! The Red Rock Canyon views were stunning and the whole team made it memorable.',
-        reviewDate: new Date('2025-09-15T09:45:00Z'),
-        sourceUrl: 'https://maps.google.com/review3',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: null,
-        responseDate: null,
-        metadata: '{"test": true}',
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'review-4',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'google-review-3',
-        reviewerName: 'Emily Chen',
-        reviewerAvatar: null,
-        rating: 5,
-        reviewText: 'Best adventure tour in Vegas! Professional guides, safe vehicles, and incredible scenery. Worth every penny!',
-        reviewDate: new Date('2025-09-22T16:20:00Z'),
-        sourceUrl: 'https://maps.google.com/review4',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: 'Emily, thank you so much! Safety and adventure go hand in hand with us. So glad you had an amazing time!',
-        responseDate: new Date('2025-09-23T08:30:00Z'),
-        metadata: '{"test": true}',
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-      {
-        id: 'review-5',
-        businessId: 'demo-business-123',
-        source: 'google',
-        sourceReviewId: 'google-review-4',
-        reviewerName: 'David Rodriguez',
-        reviewerAvatar: null,
-        rating: 4,
-        reviewText: 'Good tour with beautiful views. Guide was friendly and informative. Only minor issue was the meeting point was a bit hard to find.',
-        reviewDate: new Date('2025-09-10T11:30:00Z'),
-        sourceUrl: 'https://maps.google.com/review5',
-        isApproved: true,
-        isPublished: true,
-        tags: null,
-        sentiment: 'positive',
-        response: null,
-        responseDate: null,
-        metadata: '{"test": true}',
-        lastSyncedAt: new Date(),
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      },
-    ];
-
-    // Note: Demo reviews removed - ready for real DataForSEO imports
-    // All 207+ Vegas Jeep Tours reviews will be imported via comprehensive sync
-    
-    console.log('Demo data initialized:', { business: demoBusiness.name, campaign: demoCampaign.name, reviews: 'ready for DataForSEO comprehensive import of 207+ reviews' });
-  }
-}
 
 export const storage = new DatabaseStorage();
