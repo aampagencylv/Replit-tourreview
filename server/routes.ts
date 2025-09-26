@@ -1862,9 +1862,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // DataForSEO pingback endpoint for async task completion - SECURED
   app.post('/api/dataforseo/pingback', async (req, res) => {
     try {
-      // SECURITY NOTE: DataForSEO does not send tokens - they just POST gzip JSON
-      // We implement basic security by checking User-Agent and validating payload structure
-      console.log(`📨 DataForSEO webhook received from IP: ${req.ip}, User-Agent: ${req.headers['user-agent']}`);
+      // CRITICAL SECURITY: Validate webhook token (DataForSEO requirement)
+      const providedToken = req.query.token as string;
+      const expectedToken = process.env.DATAFORSEO_WEBHOOK_SECRET;
+      
+      if (!expectedToken || providedToken !== expectedToken) {
+        console.log('🛡️ SECURITY: Invalid or missing DataForSEO webhook token on pingback');
+        return res.status(401).send('Unauthorized');
+      }
+      
+      console.log(`📨 DataForSEO pingback received (authenticated) from IP: ${req.ip}, User-Agent: ${req.headers['user-agent']}`);
       
       // Basic validation - ensure this looks like a DataForSEO webhook
       if (!req.body || typeof req.body !== 'object') {
@@ -1952,11 +1959,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // DataForSEO Webhook Endpoint - EXACT implementation per DataForSEO specifications
+  // DataForSEO Webhook Endpoint - EXACT implementation per DataForSEO specifications  
   // Follows their Flask example: get body, start async thread, return 200 immediately
   app.post('/api/dataforseo/postback', express.raw({ type: '*/*', limit: '200mb' }), (req, res) => {
+    // CRITICAL SECURITY: Validate webhook token (DataForSEO requirement)
+    const providedToken = req.query.token as string;
+    const expectedToken = process.env.DATAFORSEO_WEBHOOK_SECRET;
+    
+    if (!expectedToken || providedToken !== expectedToken) {
+      console.log('🛡️ SECURITY: Invalid or missing DataForSEO webhook token');
+      return res.status(401).send('Unauthorized');
+    }
+    
     // DataForSEO REQUIREMENT: Return 200 immediately (within 10 seconds)
-    console.log('📨 DataForSEO Postback received - returning 200 immediately');
+    console.log('📨 DataForSEO Postback received (authenticated) - returning 200 immediately');
     
     // Get tracking parameters from URL (DataForSEO uses $id and $tag in URL)
     const taskId = req.query.id as string;

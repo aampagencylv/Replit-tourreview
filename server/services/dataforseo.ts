@@ -58,6 +58,20 @@ export class DataForSEOService {
     console.log('✅ PROTECTION: All critical review import methods validated');
   }
 
+  /**
+   * CRITICAL: Validate configuration at startup to prevent runtime failures
+   * This ensures webhook URLs will be valid and authentication will work
+   */
+  validateConfiguration(): void {
+    if (!process.env.REPLIT_DOMAIN) {
+      throw new Error('REPLIT_DOMAIN environment variable is required for DataForSEO webhooks. Please set it in your environment.');
+    }
+    if (!process.env.DATAFORSEO_WEBHOOK_SECRET) {
+      throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook authentication. Please set it in your environment.');
+    }
+    console.log('✅ CONFIGURATION: DataForSEO webhook configuration validated');
+  }
+
   constructor() {
     this.credentials = {
       username: process.env.DATAFORSEO_USERNAME || '',
@@ -82,6 +96,9 @@ export class DataForSEOService {
       console.error('CRITICAL PROTECTION FAILURE:', error);
       // Still allow construction to continue for development, but log the error
     }
+    
+    // CRITICAL: Validate webhook configuration at startup (FAIL-FAST)
+    this.validateConfiguration(); // Let this throw and stop startup if config is invalid
   }
 
   // Get location string for DataForSEO from place_id
@@ -153,7 +170,7 @@ export class DataForSEOService {
         depth: 10, // CRITICAL: depth=10 probe as DataForSEO specified
         sort_by: "newest",
         tag: probeTag, // $tag for tracking in webhook
-        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/postback?id={$id}&tag={$tag}`
+        postback_url: `https://${process.env.REPLIT_DOMAIN}/api/dataforseo/postback?id={$id}&tag={$tag}&token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
 
       console.log(`🔍 STEP 1: Sending probe (depth=10) with tag: ${probeTag}`);
@@ -197,7 +214,28 @@ export class DataForSEOService {
   async continueGoogleFullPull(syncJob: any, probeResult: any): Promise<void> {
     try {
       const metadata = JSON.parse(syncJob.metadata || '{}');
-      const totalReviews = probeResult.reviews_count || 0;
+      
+      // CRITICAL FIX: Parse DataForSEO structure correctly
+      // DataForSEO nests counts under result[0].reviews_count or total_count/items_count
+      let totalReviews = 0;
+      if (probeResult.reviews_count) {
+        totalReviews = probeResult.reviews_count;
+      } else if (probeResult.total_count) {
+        totalReviews = probeResult.total_count;
+      } else if (probeResult.items_count) {
+        totalReviews = probeResult.items_count;
+      } else if (probeResult.items && Array.isArray(probeResult.items)) {
+        totalReviews = probeResult.items.length; // Fallback to actual items count
+      }
+      
+      console.log(`🔍 PROBE RESULT STRUCTURE:`, {
+        reviews_count: probeResult.reviews_count,
+        total_count: probeResult.total_count,
+        items_count: probeResult.items_count,
+        items_length: probeResult.items?.length,
+        calculated_total: totalReviews
+      });
+      
       const requestedDepth = metadata.requestedDepth || 50;
       
       // Calculate optimal depth (DataForSEO billing is per 10 reviews)
@@ -215,7 +253,7 @@ export class DataForSEOService {
         depth: roundedDepth, // Calculated from probe result
         sort_by: "newest",
         tag: fullPullTag, // $tag for tracking in webhook
-        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/postback?id={$id}&tag={$tag}`
+        postback_url: `https://${process.env.REPLIT_DOMAIN}/api/dataforseo/postback?id={$id}&tag={$tag}&token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
 
       console.log(`⚡ STEP 2: Sending full-pull (depth=${roundedDepth}) with tag: ${fullPullTag}`);
@@ -268,7 +306,7 @@ export class DataForSEOService {
         language_name: "English",
         depth: depth, // Multiples of 10 for billing
         sort_by: "newest", // DataForSEO recommended sort
-        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+        postback_url: `https://${process.env.REPLIT_DOMAIN}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
 
       // Don't log postback_url with token for security
@@ -628,7 +666,7 @@ export class DataForSEOService {
         depth: 10, // Probe to get reviews_count
         sort_by: "most_recent", // DataForSEO recommended for chunking
         tag: `ta_probe_${businessId}`,
-        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+        postback_url: `https://${process.env.REPLIT_DOMAIN}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
 
       const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', probeTaskData);
@@ -697,7 +735,7 @@ export class DataForSEOService {
         depth: roundedChunkSize,
         sort_by: "most_recent",
         tag: `ta_chunk_1_${syncJob.businessId}`,
-        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+        postback_url: `https://${process.env.REPLIT_DOMAIN}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
 
       const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', chunkTaskData);
@@ -792,7 +830,7 @@ export class DataForSEOService {
           depth: metadata.chunkSize,
           sort_by: "most_recent",
           tag: `ta_chunk_${nextChunkNumber}_${syncJob.businessId}`,
-          postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+          postback_url: `https://${process.env.REPLIT_DOMAIN}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
         }];
 
         const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', nextChunkTaskData);
