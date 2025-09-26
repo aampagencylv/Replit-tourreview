@@ -2243,6 +2243,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // ROBUST TRIPADVISOR REVIEWS SYNC - Direct polling method (no webhooks needed)
+  app.post('/api/businesses/:businessId/reviews/tripadvisor/sync-robust', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      const { tripadvisorUrl } = req.body;
+      
+      const business = await storage.getBusiness(businessId);
+      if (!business) {
+        return res.status(404).json({ error: 'Business not found' });
+      }
+      
+      // Use business TripAdvisor URL if not provided in request
+      const urlToUse = tripadvisorUrl || business.tripadvisorReviewUrl;
+      
+      console.log(`🚀 API: Starting ROBUST TripAdvisor reviews sync for business ${businessId}`);
+      
+      // Use robust synchronous method (no webhooks needed)
+      const result = await dataForSEOService.startRobustTripAdvisorReviewsSync(businessId, business.name, urlToUse);
+      
+      if (result.success) {
+        res.json({ 
+          message: 'TripAdvisor reviews sync completed successfully!',
+          jobId: result.jobId,
+          reviewsImported: result.reviewsImported,
+          success: true
+        });
+      } else {
+        res.status(500).json({ 
+          error: result.error || 'Failed to sync TripAdvisor reviews',
+          success: false 
+        });
+      }
+    } catch (error) {
+      console.error('🚨 API: Failed to sync TripAdvisor reviews:', error);
+      res.status(500).json({ error: 'Failed to start TripAdvisor reviews sync' });
+    }
+  });
+
   app.post('/api/businesses/:businessId/reviews/google/sync', async (req, res) => {
     try {
       const { businessId } = req.params;
