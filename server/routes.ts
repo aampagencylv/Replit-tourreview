@@ -20,6 +20,7 @@ import { sendTestimonialNotification, sendTestimonialRequest } from "./services/
 import { dataForSEOService } from "./services/dataforseo";
 import { googlePlacesService, type BusinessSearchResult } from "./services/google-places";
 import { googleMyBusinessService } from "./services/googleMyBusiness";
+import { validateAndNormalizeReviews, processReviewsInChunks } from "./utils/review-normalizer";
 
 // Configure multer for file uploads
 const uploadStorage = multer.diskStorage({
@@ -2142,9 +2143,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       console.log(`🔧 Manual import started for business ${businessId}, source: ${source}`);
-      console.log(`📊 Processing ${dataforSeoResults.length} DataForSEO results`);
 
-      let totalImported = 0;
+      // Collect all raw reviews from DataForSEO results
+      const allRawReviews: any[] = [];
       
       for (const result of dataforSeoResults) {
         if (!result.result || !Array.isArray(result.result)) continue;
@@ -2152,39 +2153,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
         for (const item of result.result) {
           // Handle both real DataForSEO format (items) and our internal format (reviews_data)
           const reviews = item.items || item.reviews_data;
-          if (!reviews || !Array.isArray(reviews)) continue;
-          
-          const reviewsToInsert = reviews.map((review: any) => ({
-            businessId: businessId,
-            source: source.toLowerCase(),
-            sourceReviewId: review.review_id || review.id || `${review.profile_name || review.reviewer_name}_${review.timestamp}`,
-            reviewerName: review.profile_name || review.reviewer_name || 'Anonymous',
-            reviewerAvatar: review.profile_image_url || review.reviewer_image?.url || null,
-            rating: (review.rating as any)?.value || review.rating || 5,
-            reviewText: review.review_text || '',
-            reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(),
-            sourceUrl: review.review_url || review.url || null,
-            isApproved: true,
-            isPublished: true,
-            tags: [],
-            sentiment: ((review.rating as any)?.value || review.rating || 5) >= 4 ? 'positive' : ((review.rating as any)?.value || review.rating || 5) >= 3 ? 'neutral' : 'negative',
-            response: review.owner_answer || null,
-            responseDate: review.owner_answer ? new Date() : null,
-            metadata: JSON.stringify({
-              images: review.images || [],
-              helpful_count: review.helpful_count || 0,
-              extended_metadata: review
-            }),
-            lastSyncedAt: new Date(),
-            createdAt: new Date(),
-            updatedAt: new Date()
-          }));
-
-          if (reviewsToInsert.length > 0) {
-            await storage.bulkCreateExternalReviews(reviewsToInsert);
-            totalImported += reviewsToInsert.length;
+          if (reviews && Array.isArray(reviews)) {
+            allRawReviews.push(...reviews);
           }
         }
+      }
+
+      console.log(`📊 Found ${allRawReviews.length} total reviews to process`);
+
+      // Validate and normalize all reviews
+      const { validReviews, errors } = validateAndNormalizeReviews(allRawReviews, businessId, source);
+
+      console.log(`✅ Validated ${validReviews.length} reviews, ${errors.length} validation errors`);
+
+      if (errors.length > 0) {
+        console.warn(`⚠️ Validation errors:`, errors.slice(0, 5)); // Log first 5 errors
+      }
+
+      // Process reviews in chunks of 50 for better reliability
+      const { totalProcessed, results, errors: chunkErrors } = await processReviewsInChunks(
+        validReviews,
+        50, // Chunk size
+        async (chunk) => {
+          return await storage.bulkCreateExternalReviews(chunk);
+        }
+      );
+
+      let totalImported = totalProcessed;
+
+      if (chunkErrors.length > 0) {
+        console.error(`❌ Chunk processing errors:`, chunkErrors);
       }
 
       // Update business sync stats
@@ -2193,11 +2191,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...(source.toLowerCase() === 'google' ? { lastGoogleSyncCount: totalImported } : { lastTripAdvisorSyncCount: totalImported })
       });
 
-      console.log(`✅ Manual import completed: ${totalImported} reviews imported`);
+      console.log(`✅ Manual import completed: ${totalImported} reviews processed`);
+      
       res.json({ 
         success: true, 
+        summary: {
+          totalFound: allRawReviews.length,
+          validatedSuccessfully: validReviews.length,
+          imported: totalImported,
+          validationErrors: errors.length,
+          processingErrors: chunkErrors.length
+        },
         reviewsImported: totalImported,
-        message: `Successfully imported ${totalImported} ${source} reviews`
+        message: `Successfully processed ${totalImported}/${allRawReviews.length} ${source} reviews`
       });
 
     } catch (error) {
