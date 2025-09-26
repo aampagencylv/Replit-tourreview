@@ -23,7 +23,9 @@ export interface IStorage {
   // User methods
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
+  getUserByExternalId(externalUserId: string, authProvider: string): Promise<User | undefined>;
   createUser(user: InsertUser & { passwordHash: string }): Promise<User>;
+  createOAuthUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User | undefined>;
   updateUserPassword(id: string, passwordHash: string): Promise<void>;
   
@@ -137,7 +139,20 @@ export class DatabaseStorage implements IStorage {
     return result[0];
   }
 
+  async getUserByExternalId(externalUserId: string, authProvider: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users)
+      .where(and(eq(users.externalUserId, externalUserId), eq(users.authProvider, authProvider)))
+      .limit(1);
+    return result[0];
+  }
+
   async createUser(userData: InsertUser & { passwordHash: string }): Promise<User> {
+    const { password, ...userDataWithoutPassword } = userData as any;
+    const result = await this.db.insert(users).values(userDataWithoutPassword).returning();
+    return result[0];
+  }
+
+  async createOAuthUser(userData: InsertUser): Promise<User> {
     const { password, ...userDataWithoutPassword } = userData as any;
     const result = await this.db.insert(users).values(userDataWithoutPassword).returning();
     return result[0];
@@ -580,6 +595,12 @@ export class MemStorage implements IStorage {
     return Array.from(this.users.values()).find((user) => user.email === email);
   }
 
+  async getUserByExternalId(externalUserId: string, authProvider: string): Promise<User | undefined> {
+    return Array.from(this.users.values()).find((user) => 
+      user.externalUserId === externalUserId && user.authProvider === authProvider
+    );
+  }
+
   async createUser(userData: InsertUser & { passwordHash: string }): Promise<User> {
     const id = randomUUID();
     const { password, ...userDataWithoutPassword } = userData as any;
@@ -591,6 +612,25 @@ export class MemStorage implements IStorage {
       resetPasswordToken: null,
       resetPasswordExpires: null,
       lastLoginAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.users.set(id, user);
+    return user;
+  }
+
+  async createOAuthUser(userData: InsertUser): Promise<User> {
+    const id = randomUUID();
+    const { password, ...userDataWithoutPassword } = userData as any;
+    const user: User = {
+      ...userDataWithoutPassword,
+      id,
+      passwordHash: null, // OAuth users don't have passwords
+      isEmailVerified: true, // OAuth users are pre-verified
+      emailVerificationToken: null,
+      resetPasswordToken: null,
+      resetPasswordExpires: null,
+      lastLoginAt: new Date(),
       createdAt: new Date(),
       updatedAt: new Date(),
     };
