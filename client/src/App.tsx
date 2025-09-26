@@ -10,7 +10,6 @@ import { TestimonialFormVideoAsk } from "@/pages/testimonial-form-videoask";
 import ContactsPage from "@/pages/contacts";
 import SettingsPage from "@/pages/settings";
 import ReviewsPage from "@/pages/reviews";
-import BusinessSearchTest from "@/pages/business-search-test";
 import { BusinessProvider, useBusinessContext } from "@/contexts/BusinessContext";
 import { MainNavigation } from "@/components/MainNavigation";
 
@@ -72,7 +71,6 @@ function Router() {
       )} />
       
       {/* Special pages without navigation */}
-      <Route path="/test-business-search" component={BusinessSearchTest} />
       <Route path="/testimonial/:campaignId" component={TestimonialFormVideoAsk} />
       <Route path="/testimonial/:campaignId/video" component={() => <div className="p-8 text-center"><h2>Video Recording Page</h2><p>Video testimonial recording would be implemented here</p></div>} />
       <Route component={NotFound} />
