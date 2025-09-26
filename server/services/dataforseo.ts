@@ -118,20 +118,20 @@ export class DataForSEOService {
   }
 
   // ROBUST POLLING: Implements Python script polling logic with exponential backoff
-  private async waitForTask(taskId: string, timeout: number = 900): Promise<any> {
+  private async waitForTask(taskId: string, timeout: number = 900, searchEngine: 'google' | 'tripadvisor' = 'google'): Promise<any> {
     const start = Date.now();
     let attempt = 0;
     let interval = 1500; // 1.5 seconds initial (from Python script)
     const maxInterval = 10000; // 10 seconds max (from Python script)
     const jitter = 500; // 0.5 seconds jitter (from Python script)
 
-    console.log(`🔄 ROBUST POLLING: Starting for task ${taskId} (timeout: ${timeout}s)`);
+    console.log(`🔄 ROBUST POLLING: Starting for task ${taskId} (timeout: ${timeout}s, engine: ${searchEngine})`);
 
     while (true) {
       attempt++;
       try {
         // DataForSEO task_get requires GET method, not POST
-        const response = await fetch(`https://api.dataforseo.com/v3/business_data/google/reviews/task_get/${taskId}`, {
+        const response = await fetch(`https://api.dataforseo.com/v3/business_data/${searchEngine}/reviews/task_get/${taskId}`, {
           method: 'GET',
           headers: {
             'Authorization': `Basic ${Buffer.from(`${this.credentials.username}:${this.credentials.password}`).toString('base64')}`,
@@ -1161,7 +1161,7 @@ export class DataForSEOService {
       });
       
       // STEP 2: Wait for probe to complete using robust polling
-      const probeTask = await this.waitForTask(probeTaskId, 120); // 2 min timeout for probe
+      const probeTask = await this.waitForTask(probeTaskId, 120, 'tripadvisor'); // 2 min timeout for probe
       const probeResult = probeTask.result?.[0];
       
       if (!probeResult) {
@@ -1205,7 +1205,7 @@ export class DataForSEOService {
         });
         
         // STEP 4: Wait for full task to complete
-        const fullTask = await this.waitForTask(fullTaskId, 600); // 10 min timeout for full pull
+        const fullTask = await this.waitForTask(fullTaskId, 600, 'tripadvisor'); // 10 min timeout for full pull
         const fullResult = fullTask.result?.[0];
         
         if (fullResult?.items) {
