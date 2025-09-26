@@ -1782,9 +1782,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // DataForSEO pingback endpoint for async task completion - SECURED
   app.post('/api/dataforseo/pingback', async (req, res) => {
     try {
-      // CRITICAL SECURITY: Validate pingback token
+      // CRITICAL SECURITY: Validate webhook secret (header or query param)
       const authToken = req.headers['x-dataforseo-token'] || req.query.token;
-      const expectedToken = process.env.DATAFORSEO_PINGBACK_TOKEN || 'secure-pingback-token-' + Date.now();
+      const expectedToken = process.env.DATAFORSEO_WEBHOOK_SECRET;
+      
+      if (!expectedToken) {
+        console.log('❌ DATAFORSEO_WEBHOOK_SECRET not configured - webhook disabled for security');
+        return res.status(500).json({ error: 'Webhook not configured' });
+      }
       
       if (!authToken || authToken !== expectedToken) {
         console.log('🛡️ Unauthorized pingback attempt - invalid or missing token');
@@ -2125,6 +2130,87 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.error('💥 Error processing DataForSEO postback:', error);
       // Still return 200 OK to prevent retries for malformed payloads
       res.status(200).send('ERROR');
+    }
+  });
+
+  // Manual DataForSEO Task Import - Fetch completed task results directly
+  app.post('/api/dataforseo/import-task', async (req, res) => {
+    try {
+      const { taskId, businessId } = req.body;
+      
+      if (!taskId || !businessId) {
+        return res.status(400).json({ 
+          error: 'Missing required fields: taskId and businessId' 
+        });
+      }
+      
+      console.log(`🔄 MANUAL IMPORT: Fetching DataForSEO task ${taskId} for business ${businessId}`);
+      
+      // Fetch task results from DataForSEO
+      const taskResponse = await dataForSEOService.makeGetRequest(`business_data/google/reviews/task_get/${taskId}`);
+      const task = taskResponse.tasks?.[0];
+      
+      if (!task) {
+        return res.status(404).json({ 
+          error: 'DataForSEO task not found',
+          taskId
+        });
+      }
+      
+      console.log(`📊 Task status: ${task.status_code} - ${task.status_message}`);
+      
+      if (task.status_code !== 20000) {
+        return res.status(400).json({ 
+          error: 'Task not completed yet',
+          status_code: task.status_code,
+          status_message: task.status_message,
+          taskId
+        });
+      }
+      
+      if (!task.result?.[0]?.items) {
+        return res.status(404).json({ 
+          error: 'No reviews found in completed task',
+          taskId 
+        });
+      }
+      
+      const reviews = task.result[0].items;
+      console.log(`🎯 FOUND ${reviews.length} reviews in completed task, importing now...`);
+      
+      // Process and import reviews using existing normalizer
+      const processedReviews = await processReviewsInChunks({
+        reviews_data: reviews,
+        businessId,
+        source: 'google'
+      });
+      
+      console.log(`🎉 MANUAL IMPORT COMPLETE: ${processedReviews.imported} reviews imported, ${processedReviews.skipped} duplicates skipped`);
+      
+      // Update business sync stats (simplified version)
+      const business = await storage.getBusiness(businessId);
+      if (business) {
+        await storage.updateBusiness(businessId, {
+          lastSyncDate: new Date(),
+          lastGoogleSyncCount: processedReviews.imported
+        });
+      }
+      
+      res.json({
+        success: true,
+        taskId,
+        reviewsFound: reviews.length,
+        reviewsImported: processedReviews.imported,
+        duplicatesSkipped: processedReviews.skipped,
+        message: `Successfully imported ${processedReviews.imported} reviews from DataForSEO task`
+      });
+      
+    } catch (error: any) {
+      console.error('💥 Manual import failed:', error);
+      res.status(500).json({ 
+        error: 'Failed to import DataForSEO task',
+        message: error.message 
+      });
     }
   });
 

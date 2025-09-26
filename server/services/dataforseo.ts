@@ -65,16 +65,19 @@ export class DataForSEOService {
     try {
       console.log(`💰 DataForSEO COST-OPTIMIZED: ${depth} reviews (${depth/10} billing units) - ${businessName}`);
       
-      // DataForSEO Official Format: place_id + location_name + language_name + depth + sort_by
+      // DataForSEO Official Format: place_id + location_name + language_name + depth + sort_by + postback_url
       const reviewsTaskData = [{
         place_id: placeId,
         location_name: "Las Vegas,Nevada,United States", // DataForSEO format: "City,State,Country"
         language_name: "English",
         depth: depth, // Multiples of 10 for billing
-        sort_by: "newest" // DataForSEO recommended sort
+        sort_by: "newest", // DataForSEO recommended sort
+        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
 
-      console.log(`🚀 DataForSEO BATCH: depth=${depth} (optimized for multi-business platform)`, JSON.stringify(reviewsTaskData, null, 2));
+      // Don't log postback_url with token for security
+      const logData = reviewsTaskData.map(task => ({ ...task, postback_url: '[WEBHOOK_URL_WITH_AUTH]' }));
+      console.log(`🚀 DataForSEO BATCH: depth=${depth} (optimized for multi-business platform)`, JSON.stringify(logData, null, 2));
       const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', reviewsTaskData);
       
       if (!taskResponse.tasks?.[0]?.id) {
@@ -84,6 +87,17 @@ export class DataForSEOService {
 
       const taskId = taskResponse.tasks[0].id;
       console.log(`🎯 DataForSEO Task Created: ${taskId}, polling for ALL ${depth} reviews...`);
+      
+      // CRITICAL: Save sync job for webhook mapping
+      const { storage } = await import('../storage');
+      const syncJob = await storage.createReviewSyncJob({
+        businessId,
+        source: 'google',
+        dataforSeoTaskId: taskId,
+        status: 'pending',
+        requestedAt: new Date()
+      });
+      console.log(`✅ Sync job created: ${syncJob.id} tracking task ${taskId}`);
       
       // DataForSEO guidance: larger depth needs more time, use postback for production
       const maxAttempts = depth <= 50 ? 20 : 40; // Up to 8 minutes for large calls
@@ -632,10 +646,12 @@ export class DataForSEOService {
           "language_name": "English",
           "depth": maxDepth,
           "sort_by": "newest",
-          "postback_url": `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback`
+          "postback_url": `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
         }];
         
-        console.log(`📋 Fallback payload:`, JSON.stringify(fallbackPayload, null, 2));
+        // Don't log postback_url with token for security
+        const logFallback = fallbackPayload.map(task => ({ ...task, postback_url: '[WEBHOOK_URL_WITH_AUTH]' }));
+        console.log(`📋 Fallback payload:`, JSON.stringify(logFallback, null, 2));
         
         const fallbackResponse = await this.makeRequest('business_data/google/reviews/task_post', fallbackPayload);
         
@@ -651,6 +667,18 @@ export class DataForSEOService {
         }
         
         console.log(`🎉 FALLBACK METHOD: Task ${fallbackTask.id} will fetch up to ${maxDepth} reviews`);
+        
+        // CRITICAL: Save sync job for webhook mapping (using separate import)
+        const { storage: fallbackStorage } = await import('../storage');
+        const fallbackSyncJob = await fallbackStorage.createReviewSyncJob({
+          businessId,
+          source: 'google',
+          dataforSeoTaskId: fallbackTask.id,
+          status: 'pending',
+          requestedAt: new Date()
+        });
+        console.log(`✅ Fallback sync job created: ${fallbackSyncJob.id} tracking task ${fallbackTask.id}`);
+        
         return { taskId: fallbackTask.id, source: 'google' };
       }
       
@@ -686,10 +714,12 @@ export class DataForSEOService {
         "language_name": "English",
         "depth": depth,
         "sort_by": "newest",
-        "postback_url": `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback`
+        "postback_url": `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
       }];
       
-      console.log(`📋 Full payload:`, JSON.stringify(fullPayload, null, 2));
+      // Don't log postback_url with token for security
+      const logFull = fullPayload.map(task => ({ ...task, postback_url: '[WEBHOOK_URL_WITH_AUTH]' }));
+      console.log(`📋 Full payload:`, JSON.stringify(logFull, null, 2));
       
       const fullResponse = await this.makeRequest('business_data/google/reviews/task_post', fullPayload);
       
@@ -707,6 +737,17 @@ export class DataForSEOService {
       }
       
       console.log(`🎉 EXACT DATAFORSEO METHOD COMPLETE: Task ${fullTask.id} will fetch ${depth} reviews`);
+      
+      // CRITICAL: Save sync job for webhook mapping (reuse existing storage import)
+      const fullSyncJob = await storage.createReviewSyncJob({
+        businessId,
+        source: 'google',
+        dataforSeoTaskId: fullTask.id,
+        status: 'pending',
+        requestedAt: new Date()
+      });
+      console.log(`✅ Full sync job created: ${fullSyncJob.id} tracking task ${fullTask.id}`);
+      
       return { taskId: fullTask.id, source: 'google' };
       
     } catch (error) {
