@@ -1,0 +1,39 @@
+Short answer: No separate bearer/token is required for DataForSEO API calls — you authenticate with HTTP Basic Auth using the API credentials from your account (the credentials shown at https://app.dataforseo.com/api-access). The docs reiterate this for task POST/GET examples (see e.g. the TripAdvisor Reviews POST docs: https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post/?bash).
+
+How to authenticate
+
+Use Basic Auth: send your login and password (from app.dataforseo.com/api-access) as HTTP Basic credentials.
+You can set Authorization header manually (base64 of login:password) or use client helpers (-u for curl or requests’ HTTPBasicAuth).
+Example — curl (recommended, simple)
+
+# bash
+curl -u "YOUR_LOGIN:YOUR_PASSWORD" \
+  --location --request POST "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post" \
+  --header "Content-Type: application/json" \
+  --data-raw '[ { "url_path":"<your_url_path>", "depth":10 } ]'
+Example — Python (requests + HTTPBasicAuth)
+
+# python
+import requests
+from requests.auth import HTTPBasicAuth
+
+auth = HTTPBasicAuth("YOUR_LOGIN", "YOUR_PASSWORD")
+r = requests.post(
+    "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post",
+    json=[{"url_path":"<your_url_path>", "depth":10}],
+    auth=auth,
+    timeout=60
+)
+print(r.status_code, r.json())
+Notes & related tips
+
+The docs say: “Instead of ‘login’ and ‘password’ use your credentials from https://app.dataforseo.com/api-access” (see POST example in the TripAdvisor Reviews docs). Source: https://docs.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post/?bash
+For webhooks/postbacks: DataForSEO will POST gzip‑compressed JSON to your postback_url when a task completes. Make sure your endpoint:
+Accepts gzip and decompresses the body,
+Returns HTTP 200 within 10s (otherwise the task will be moved to Tasks Ready and you must poll for results).
+If you need token-like behavior for securing webhooks, implement your own verification (e.g., include a unique tag, HMAC header, or IP allowlist) — DataForSEO does not require a separate API bearer token for calls; calls use Basic Auth as shown.
+If you want, I can:
+
+Generate a ready-to-run POST/GET example tailored to your TripAdvisor url_path (or other endpoint), or
+Show how to verify/secure postbacks (example HMAC or tag-based matching).
+If this is account-specific (access, limits, or credentials issues) or you want us to inspect logs, please contact support via the in‑app chat box or your Customer Success Manager. You can also email info@dataforseo.com. For custom solutions, pricing, or refunds contact anna.chernishenko@dataforseo.com.
