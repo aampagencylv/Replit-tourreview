@@ -65,13 +65,13 @@ export class DataForSEOService {
     try {
       console.log(`💰 DataForSEO COST-OPTIMIZED: ${depth} reviews (${depth/10} billing units) - ${businessName}`);
       
-      // COST-CONSCIOUS: Always use multiples of 10 to avoid paying for unused reviews
+      // DataForSEO Official Format: place_id + location_name + language_name + depth + sort_by
       const reviewsTaskData = [{
-        location_name: location,
-
-        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
-        depth: depth, // Always multiples of 10: 10, 20, 50, 100 (1, 2, 5, 10 billing units)
-
+        place_id: placeId,
+        location_name: "Las Vegas,Nevada,United States", // DataForSEO format: "City,State,Country"
+        language_name: "English",
+        depth: depth, // Multiples of 10 for billing
+        sort_by: "newest" // DataForSEO recommended sort
       }];
 
       console.log(`🚀 DataForSEO BATCH: depth=${depth} (optimized for multi-business platform)`, JSON.stringify(reviewsTaskData, null, 2));
@@ -578,12 +578,11 @@ export class DataForSEOService {
       // Create probe task using Extended Reviews endpoint
       const probeTag = `probe:${businessId}:${Date.now()}`;
       const probeTaskData = {
-        ...(placeId ? { place_id: placeId } : { 
-          location_name: location,
-  
-          keyword: businessName 
-        }),
+        place_id: placeId,
+        location_name: "Las Vegas,Nevada,United States", // DataForSEO format
+        language_name: "English",
         depth: 10, // Small probe
+        sort_by: "newest",
         tag: probeTag,
         postback_url: postbackUrl
       };
@@ -662,11 +661,7 @@ export class DataForSEOService {
       const taskTag = `biz:${businessId}|src:google|depth:${reviewsCount}`;
       
       const taskData = {
-        ...(placeId ? { place_id: placeId } : { 
-          location_name: location,
-  
-          keyword: businessName 
-        }),
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
         depth: reviewsCount, // Set depth to exact total review count
         tag: taskTag,
         postback_url: postbackUrl
@@ -723,12 +718,11 @@ export class DataForSEOService {
       // Create probe task using Extended Reviews endpoint
       const probeTag = `probe:${businessId}:${Date.now()}`;
       const probeTaskData = {
-        ...(placeId ? { place_id: placeId } : { 
-          location_name: location,
-  
-          keyword: businessName 
-        }),
+        place_id: placeId,
+        location_name: "Las Vegas,Nevada,United States", // DataForSEO format
+        language_name: "English",
         depth: 10, // Small probe
+        sort_by: "newest",
         tag: probeTag,
         postback_url: postbackUrl
       };
@@ -807,11 +801,7 @@ export class DataForSEOService {
       const taskTag = `biz:${businessId}|src:google|depth:${reviewsCount}`;
       
       const taskData = {
-        ...(placeId ? { place_id: placeId } : { 
-          location_name: location,
-  
-          keyword: businessName 
-        }),
+        ...(placeId ? { place_id: placeId } : { keyword: businessName }),
         depth: reviewsCount, // Set depth to exact total review count
         tag: taskTag,
         postback_url: postbackUrl
