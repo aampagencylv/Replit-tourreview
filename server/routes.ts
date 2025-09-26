@@ -2150,22 +2150,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!result.result || !Array.isArray(result.result)) continue;
         
         for (const item of result.result) {
-          if (!item.reviews_data || !Array.isArray(item.reviews_data)) continue;
+          // Handle both real DataForSEO format (items) and our internal format (reviews_data)
+          const reviews = item.items || item.reviews_data;
+          if (!reviews || !Array.isArray(reviews)) continue;
           
-          const reviewsToInsert = item.reviews_data.map((review: any) => ({
+          const reviewsToInsert = reviews.map((review: any) => ({
             businessId: businessId,
             source: source.toLowerCase(),
-            sourceReviewId: review.review_id || review.id || `${review.reviewer_name}_${review.timestamp}`,
-            reviewerName: review.reviewer_name || 'Anonymous',
-            reviewerAvatar: review.reviewer_image?.url || null,
-            rating: review.rating || 5,
+            sourceReviewId: review.review_id || review.id || `${review.profile_name || review.reviewer_name}_${review.timestamp}`,
+            reviewerName: review.profile_name || review.reviewer_name || 'Anonymous',
+            reviewerAvatar: review.profile_image_url || review.reviewer_image?.url || null,
+            rating: (review.rating as any)?.value || review.rating || 5,
             reviewText: review.review_text || '',
             reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(),
-            sourceUrl: review.url || null,
+            sourceUrl: review.review_url || review.url || null,
             isApproved: true,
             isPublished: true,
             tags: [],
-            sentiment: review.rating >= 4 ? 'positive' : review.rating >= 3 ? 'neutral' : 'negative',
+            sentiment: ((review.rating as any)?.value || review.rating || 5) >= 4 ? 'positive' : ((review.rating as any)?.value || review.rating || 5) >= 3 ? 'neutral' : 'negative',
+            response: review.owner_answer || null,
+            responseDate: review.owner_answer ? new Date() : null,
             metadata: JSON.stringify({
               images: review.images || [],
               helpful_count: review.helpful_count || 0,
