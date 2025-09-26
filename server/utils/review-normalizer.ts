@@ -67,15 +67,51 @@ export function normalizeReview(
                         `${rawReview.profile_name || rawReview.reviewer_name}_${rawReview.timestamp}` ||
                         `generated_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
-  // Parse review date with fallback for invalid dates
+  // Parse review date with robust handling for string/numeric timestamps
   let reviewDate: Date;
   try {
-    reviewDate = rawReview.timestamp ? new Date(rawReview.timestamp) : new Date();
-    if (isNaN(reviewDate.getTime())) {
-      reviewDate = new Date(); // Fallback to current date for invalid timestamps
+    if (!rawReview.timestamp) {
+      // No timestamp provided - use a reasonable fallback (1 year ago) instead of current date
+      reviewDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+    } else {
+      // Handle both string and numeric timestamps
+      let parsedTimestamp: number | string = rawReview.timestamp;
+      
+      // If it's a numeric string, convert to number for better Date parsing
+      if (typeof parsedTimestamp === 'string' && /^\d+$/.test(parsedTimestamp)) {
+        parsedTimestamp = parseInt(parsedTimestamp, 10);
+      }
+      
+      // Handle Unix timestamps (seconds) vs milliseconds
+      if (typeof parsedTimestamp === 'number' && parsedTimestamp < 10000000000) {
+        // Likely Unix timestamp in seconds, convert to milliseconds
+        parsedTimestamp = parsedTimestamp * 1000;
+      }
+      
+      reviewDate = new Date(parsedTimestamp);
+      
+      // Validate the parsed date
+      if (isNaN(reviewDate.getTime())) {
+        console.warn(`⚠️ Invalid timestamp "${rawReview.timestamp}" - using fallback date`);
+        reviewDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000); // 1 year ago fallback
+      }
+      
+      // Additional validation: ensure date is not in the future or too far in the past
+      const now = Date.now();
+      const oneYearAgo = now - 365 * 24 * 60 * 60 * 1000;
+      const tenYearsAgo = now - 10 * 365 * 24 * 60 * 60 * 1000;
+      
+      if (reviewDate.getTime() > now) {
+        console.warn(`⚠️ Future timestamp "${rawReview.timestamp}" - adjusting to current date`);
+        reviewDate = new Date();
+      } else if (reviewDate.getTime() < tenYearsAgo) {
+        console.warn(`⚠️ Very old timestamp "${rawReview.timestamp}" - using fallback date`);
+        reviewDate = new Date(oneYearAgo);
+      }
     }
-  } catch {
-    reviewDate = new Date(); // Fallback for any parsing errors
+  } catch (error) {
+    console.warn(`⚠️ Timestamp parsing error for "${rawReview.timestamp}":`, error);
+    reviewDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000); // 1 year ago fallback
   }
 
   // Determine sentiment based on rating
