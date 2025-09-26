@@ -493,7 +493,7 @@ export class DatabaseStorage implements IStorage {
 
   async cleanupExpiredOAuthStates(): Promise<void> {
     const now = Date.now();
-    for (const [state, data] of this.oauthStates.entries()) {
+    for (const [state, data] of Array.from(this.oauthStates.entries())) {
       if (now - data.timestamp > 30 * 60 * 1000) {
         this.oauthStates.delete(state);
       }
