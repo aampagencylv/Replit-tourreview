@@ -38,6 +38,26 @@ export class DataForSEOService {
   private credentials: DataForSEOCredentials;
   private gmbCredentials: GoogleMyBusinessCredentials;
 
+  /**
+   * PROTECTION: Validates that working review import methods are available
+   * This prevents regressions by ensuring critical methods haven't been removed
+   */
+  validateCriticalMethods(): void {
+    const criticalMethods = [
+      'startGoogleReviewsSync',
+      'startTripAdvisorReviewsSync',
+      'getGoogleReviewsBatch'
+    ];
+    
+    for (const method of criticalMethods) {
+      if (typeof (this as any)[method] !== 'function') {
+        throw new Error(`CRITICAL PROTECTION: Required method ${method} is missing from DataForSEOService. This indicates a dangerous regression that could break review importing.`);
+      }
+    }
+    
+    console.log('✅ PROTECTION: All critical review import methods validated');
+  }
+
   constructor() {
     this.credentials = {
       username: process.env.DATAFORSEO_USERNAME || '',
@@ -52,6 +72,15 @@ export class DataForSEOService {
 
     if (!this.credentials.username || !this.credentials.password) {
       console.warn('DataForSEO credentials not found in environment variables');
+    }
+    
+    // PROTECTION: Validate critical methods are available to prevent regressions
+    // This will be checked during startup to ensure working methods haven't been removed
+    try {
+      this.validateCriticalMethods();
+    } catch (error) {
+      console.error('CRITICAL PROTECTION FAILURE:', error);
+      // Still allow construction to continue for development, but log the error
     }
   }
 

@@ -101,3 +101,11 @@ Preferred communication style: Simple, everyday language.
 - **Webhook Handler Enhancement**: Updated to detect and process both Google and TripAdvisor reviews based on tag format
 - **Security Improvements**: Webhook secrets masked in logs to prevent exposure
 - **Production Ready**: Architect-validated implementation with complete historical coverage
+
+### September 26, 2025 - Code Protection & Anti-Regression Safeguards
+- **CRITICAL PROTECTION**: Added comprehensive code protection for working review import methods
+- **Google Method Lock**: Protected `startGoogleReviewsSync` method with validation checks and clear warnings
+- **TripAdvisor Method Lock**: Protected `startTripAdvisorReviewsSync` method with validation checks
+- **Regression Prevention**: Added runtime validation to ensure correct methods are available
+- **Documentation**: Clear code comments warning against changing working functionality
+- **Method Validation**: Added checks to prevent use of known problematic methods

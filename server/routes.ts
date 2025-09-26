@@ -876,14 +876,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
           tripadvisor: business.lastTripAdvisorSyncCount || 0
         };
         
-        // Create tasks and get task IDs for proper tracking
+        // ====================================
+        // CRITICAL: WORKING REVIEW IMPORT METHODS - DO NOT CHANGE
+        // ====================================
+        // This code represents the WORKING and TESTED review import system.
+        // Any changes to these methods risk breaking production functionality.
+        // These patterns have been validated through live testing and webhook delivery.
+        //
+        // Google System: Uses business.googleReviewCount (e.g., 209) → depth 210 (rounded to nearest 10)
+        // TripAdvisor System: Uses chunked approach with probe → chunks → deduplication
+        // ====================================
+        
         let taskIds: string[] = [];
         let taskSource = '';
         
         if (source === 'google') {
-          console.log('🚀 Using existing working Google poke-and-pull system');
+          // PROTECTED METHOD: This is the WORKING Google poke-and-pull system
+          // DO NOT replace with other methods like createGoogleReviewsTaskDataForSEOOfficial
+          // which have proven to cause regressions (1000-review fallbacks, incorrect counts)
+          console.log('🚀 Using PROTECTED working Google poke-and-pull system');
           const googleDepth = Math.ceil((business.googleReviewCount || 50) / 10) * 10; // Round up to nearest 10
           console.log(`📊 Using business.googleReviewCount: ${business.googleReviewCount}, depth: ${googleDepth}`);
+          
+          // VALIDATION: Ensure we're using the correct working method
+          dataForSEOService.validateCriticalMethods(); // Double-check all critical methods
+          if (typeof dataForSEOService.startGoogleReviewsSync !== 'function') {
+            throw new Error('CRITICAL: startGoogleReviewsSync method not available - working method has been removed!');
+          }
+          
           const taskResult = await dataForSEOService.startGoogleReviewsSync(
             req.params.businessId, 
             business.name, 
@@ -892,9 +912,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
           );
           taskIds = [taskResult.taskId];
           taskSource = 'google';
-          console.log(`✅ Google task created using working system: ${taskResult.taskId}`);
+          console.log(`✅ Google task created using PROTECTED working system: ${taskResult.taskId}`);
         } else if (source === 'tripadvisor') {
-          console.log('🚀 Creating TripAdvisor chunked sync with task ID tracking');
+          // PROTECTED METHOD: This is the WORKING TripAdvisor chunked system
+          // Uses 12-month comprehensive strategy with proper deduplication
+          // DO NOT change this to alternative methods without thorough testing
+          console.log('🚀 Creating PROTECTED TripAdvisor chunked sync with task ID tracking');
+          
+          // VALIDATION: Ensure we're using the correct working method
+          dataForSEOService.validateCriticalMethods(); // Double-check all critical methods
+          if (typeof dataForSEOService.startTripAdvisorReviewsSync !== 'function') {
+            throw new Error('CRITICAL: startTripAdvisorReviewsSync method not available - working method has been removed!');
+          }
+          
           const taskResult = await dataForSEOService.startTripAdvisorReviewsSync(
             req.params.businessId, 
             business.name, 
@@ -903,7 +933,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           );
           taskIds = [taskResult.taskId];
           taskSource = 'tripadvisor';
-          console.log(`✅ TripAdvisor chunked sync started: ${taskResult.taskId}`);
+          console.log(`✅ TripAdvisor PROTECTED chunked sync started: ${taskResult.taskId}`);
         }
 
         // CRITICAL FIX: Save task IDs to sync job for webhook processing
