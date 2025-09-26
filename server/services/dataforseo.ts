@@ -590,8 +590,8 @@ export class DataForSEOService {
       
       console.log(`🎯 Submitting probe task (tag: ${probeTag})`);
       
-      // Use Extended Reviews endpoint for richer metadata
-      const probeResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [probeTaskData]);
+      // Use Basic Reviews endpoint (extended_reviews has field validation issues)
+      const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', [probeTaskData]);
       
       if (!probeResponse.tasks || probeResponse.tasks.length === 0) {
         throw new Error('Failed to create DataForSEO probe task');
@@ -608,7 +608,7 @@ export class DataForSEOService {
         await new Promise(resolve => setTimeout(resolve, 3000)); // 3s intervals
         
         try {
-          const resultsResponse = await this.makeGetRequest(`business_data/google/extended_reviews/task_get/${probeTask.id}`);
+          const resultsResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${probeTask.id}`);
           const task = resultsResponse.tasks?.[0];
           
           if (task?.status_code === 20000 && task?.result) {
@@ -674,7 +674,7 @@ export class DataForSEOService {
       
       console.log(`🚀 Submitting single Google task with depth=${reviewsCount}`);
       
-      const taskResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [taskData]);
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', [taskData]);
       
       if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
         throw new Error('Failed to create Google Extended Reviews task');
@@ -735,8 +735,8 @@ export class DataForSEOService {
       
       console.log(`🎯 Submitting probe task (tag: ${probeTag})`);
       
-      // Use Extended Reviews endpoint for richer metadata
-      const probeResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [probeTaskData]);
+      // Use Basic Reviews endpoint (extended_reviews has field validation issues)
+      const probeResponse = await this.makeRequest('business_data/google/reviews/task_post', [probeTaskData]);
       
       if (!probeResponse.tasks || probeResponse.tasks.length === 0) {
         throw new Error('Failed to create DataForSEO probe task');
@@ -753,7 +753,7 @@ export class DataForSEOService {
         await new Promise(resolve => setTimeout(resolve, 3000)); // 3s intervals
         
         try {
-          const resultsResponse = await this.makeGetRequest(`business_data/google/extended_reviews/task_get/${probeTask.id}`);
+          const resultsResponse = await this.makeGetRequest(`business_data/google/reviews/task_get/${probeTask.id}`);
           const task = resultsResponse.tasks?.[0];
           
           if (task?.status_code === 20000 && task?.result) {
@@ -819,7 +819,7 @@ export class DataForSEOService {
       
       console.log(`🚀 Submitting single Google task with depth=${reviewsCount}`);
       
-      const taskResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [taskData]);
+      const taskResponse = await this.makeRequest('business_data/google/reviews/task_post', [taskData]);
       
       if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
         throw new Error('Failed to create Google Extended Reviews task');
