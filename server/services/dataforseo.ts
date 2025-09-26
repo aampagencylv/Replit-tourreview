@@ -1030,12 +1030,12 @@ export class DataForSEOService {
           businessId: syncJob.businessId,
           source: 'tripadvisor',
           sourceReviewId: review.review_id,
-          reviewerName: review.reviewer_name || 'Anonymous',
-          reviewerAvatar: review.reviewer_image || null,
+          reviewerName: review.profile_name || 'Anonymous', // ✅ Fixed: Use profile_name
+          reviewerAvatar: review.profile_image_url || null, // ✅ Fixed: Use profile_image_url
           rating: (review.rating as any)?.value || review.rating || 3,
           reviewText: review.review_text || '',
-          reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
-          sourceUrl: review.source_url,
+          reviewDate: review.timestamp ? new Date(review.timestamp) : new Date(), // ✅ Fixed: Use timestamp
+          sourceUrl: review.review_url || null, // ✅ Fixed: Use review_url
           metadata: JSON.stringify(review)
         }));
 
