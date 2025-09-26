@@ -179,6 +179,7 @@ export const reviewSyncJobs = pgTable("review_sync_jobs", {
   maxPollingMinutes: integer("max_polling_minutes").default(45), // Time budget instead of attempt count
   lastPolledAt: timestamp("last_polled_at"), // Last polling attempt timestamp
   processedAt: timestamp("processed_at"), // When webhook/task was processed (idempotency)
+  metadata: text("metadata"), // JSON string for TripAdvisor chunked tracking and other metadata
 }, (table) => ({
   // Unique constraint to prevent duplicate task processing
   sourceTaskUnique: uniqueIndex("source_task_unique").on(table.source, table.dataforSeoTaskId),

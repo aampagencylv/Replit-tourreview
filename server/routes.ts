@@ -1969,6 +1969,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
             businessId = bizMatch[1];
             reviewSource = bizMatch[2] === 'ta' ? 'tripadvisor' : 'google';
           }
+        } else if (taskTag.startsWith('ta_probe_')) {
+          // NEW CHUNKED: TripAdvisor probe task: ta_probe_{businessId}
+          const probeMatch = taskTag.match(/^ta_probe_(.+)$/);
+          businessId = probeMatch ? probeMatch[1] : null;
+          reviewSource = 'tripadvisor';
+        } else if (taskTag.startsWith('ta_chunk_')) {
+          // NEW CHUNKED: TripAdvisor chunk task: ta_chunk_{chunkNumber}_{businessId}
+          const chunkMatch = taskTag.match(/^ta_chunk_\d+_(.+)$/);
+          businessId = chunkMatch ? chunkMatch[1] : null;
+          reviewSource = 'tripadvisor';
         } else if (taskTag.startsWith('ta:')) {
           // Legacy TripAdvisor month-based tag: ta:{urlSlug}:month:{month}:{businessId}
           const taMatch = taskTag.match(/ta:[^:]+:month:[^:]+:([^:]+)$/);
@@ -1994,6 +2004,53 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!businessId) {
           console.log(`⚠️ Could not extract business ID from tag: ${taskTag}`);
           continue;
+        }
+        
+        // TRIPADVISOR CHUNKED: Special handling for chunked TripAdvisor processing
+        if (reviewSource === 'tripadvisor' && (taskTag.startsWith('ta_probe_') || taskTag.startsWith('ta_chunk_'))) {
+          try {
+            // FIXED: Find sync job - try by taskId first, then by businessId for chunks
+            const syncJobs = await storage.getReviewSyncJobs();
+            let syncJob = syncJobs.find(job => job.dataforSeoTaskId === taskId);
+            
+            // If chunk task not found by taskId, find by businessId + chunked approach
+            if (!syncJob && taskTag.startsWith('ta_chunk_')) {
+              syncJob = syncJobs.find(job => 
+                job.businessId === businessId && 
+                job.source === 'tripadvisor' &&
+                job.metadata?.includes('"approach":"chunked"')
+              );
+            }
+            
+            if (syncJob && syncJob.metadata) {
+              const metadata = JSON.parse(syncJob.metadata);
+              
+              if (metadata.approach === 'chunked') {
+                if (taskTag.startsWith('ta_probe_')) {
+                  // FIXED: Probe completed - pass single result object, not array
+                  const probeResult = results[0] || {};
+                  console.log(`🔍 TRIPADVISOR PROBE WEBHOOK: ${taskId} found ${probeResult.reviews_count || 0} total reviews`);
+                  await dataForSEOService.continueTripAdvisorChunkedSync(syncJob, probeResult);
+                  console.log(`✅ TripAdvisor probe webhook processed, chunking started`);
+                  continue;
+                } else if (taskTag.startsWith('ta_chunk_')) {
+                  // FIXED: Chunk completed - pass single result object, not array
+                  const chunkResult = results[0] || {};
+                  const chunkMatch = taskTag.match(/^ta_chunk_(\d+)_/);
+                  const chunkNumber = chunkMatch ? chunkMatch[1] : 'unknown';
+                  console.log(`📦 TRIPADVISOR CHUNK WEBHOOK: ${taskId} chunk ${chunkNumber} complete`);
+                  await dataForSEOService.processTripAdvisorChunk(syncJob, chunkResult);
+                  console.log(`✅ TripAdvisor chunk webhook processed, auto-continuation handled`);
+                  continue;
+                }
+              }
+            } else {
+              console.log(`⚠️ No sync job found for chunked TripAdvisor task ${taskId}`);
+            }
+          } catch (chunkError) {
+            console.error(`❌ Failed to process TripAdvisor chunked webhook for task ${taskId}:`, chunkError);
+            // Fall through to standard processing
+          }
         }
         
         // Process all reviews from this task
@@ -2185,7 +2242,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { depth = 50 } = req.body;
 
       // Get business details
-      const syncBusiness = await storage.getBusinessById(businessId);
+      const syncBusiness = await storage.getBusiness(businessId);
       if (!syncBusiness) {
         return res.status(404).json({ error: 'Business not found' });
       }
@@ -2210,6 +2267,42 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error('Error starting Google reviews sync:', error);
       res.status(500).json({ error: 'Failed to start sync', message: error.message });
+    }
+  });
+
+  // ASYNC: Start TripAdvisor chunked reviews sync - returns immediately with HTTP 202
+  app.post('/api/businesses/:businessId/reviews/tripadvisor/sync', async (req, res) => {
+    try {
+      const { businessId } = req.params;
+      const { tripadvisorUrl } = req.body; // Optional TripAdvisor URL for url_path approach
+
+      // Get business details
+      const syncBusiness = await storage.getBusiness(businessId);
+      if (!syncBusiness) {
+        return res.status(404).json({ error: 'Business not found' });
+      }
+
+      // Start TripAdvisor chunked sync - returns immediately
+      const { jobId, taskId } = await dataForSEOService.startTripAdvisorReviewsSync(
+        businessId,
+        syncBusiness.name,
+        tripadvisorUrl,
+        'United States' // TODO: Make this dynamic based on business location
+      );
+
+      // Return HTTP 202 (Accepted) - chunked processing async
+      res.status(202).json({
+        status: 'accepted',
+        message: 'TripAdvisor chunked reviews sync started. Probe → chunks → deduplication automatic.',
+        jobId,
+        taskId,
+        approach: 'chunked',
+        statusUrl: `/api/review-sync-jobs/${jobId}`
+      });
+
+    } catch (error) {
+      console.error('Error starting TripAdvisor chunked sync:', error);
+      res.status(500).json({ error: 'Failed to start TripAdvisor sync', message: error.message });
     }
   });
 
@@ -2249,7 +2342,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // SECURITY: Validate business exists and taskId belongs to this business
-      const business = await storage.getBusinessById(businessId);
+      const business = await storage.getBusiness(businessId);
       if (!business) {
         return res.status(404).json({ error: 'Business not found' });
       }

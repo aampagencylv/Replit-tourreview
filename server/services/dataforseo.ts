@@ -512,6 +512,230 @@ export class DataForSEOService {
     }
   }
 
+  // ASYNC CHUNKED: Start TripAdvisor reviews sync using DataForSEO's chunked approach
+  async startTripAdvisorReviewsSync(businessId: string, businessName: string, tripadvisorUrl?: string, location: string = 'United States'): Promise<{ jobId: string; taskId: string }> {
+    try {
+      console.log(`🚀 TRIPADVISOR CHUNKED: Starting sync for ${businessName} using ${tripadvisorUrl ? 'URL path' : 'keyword'}`);
+      
+      // DataForSEO CHUNKED APPROACH: First create probe task (depth=10) to get total count
+      const probeTaskData = [{
+        ...(tripadvisorUrl ? 
+          { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
+          { keyword: businessName }
+        ),
+        location_name: location,
+        language_name: "English",
+        depth: 10, // Probe to get reviews_count
+        sort_by: "most_recent", // DataForSEO recommended for chunking
+        tag: `ta_probe_${businessId}`,
+        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+      }];
+
+      const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', probeTaskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        throw new Error('Failed to create TripAdvisor probe task');
+      }
+
+      const taskId = taskResponse.tasks[0].id;
+      
+      // Create sync job for tracking with TripAdvisor chunked metadata
+      const { storage } = await import('../storage');
+      const syncJob = await storage.createReviewSyncJob({
+        businessId,
+        source: 'tripadvisor',
+        dataforSeoTaskId: taskId,
+        status: 'pending',
+        requestedAt: new Date(),
+        metadata: JSON.stringify({
+          approach: 'chunked',
+          phase: 'probe',
+          tripadvisorUrl,
+          businessName,
+          location
+        })
+      });
+
+      console.log(`✅ TRIPADVISOR PROBE: Task ${taskId} created, job ${syncJob.id} - chunked sync will auto-continue via webhook`);
+      return { jobId: syncJob.id, taskId };
+      
+    } catch (error) {
+      console.error('Failed to start TripAdvisor chunked sync:', error);
+      throw error;
+    }
+  }
+
+  // HELPER: Extract url_path from full TripAdvisor URL
+  private extractTripAdvisorUrlPath(url: string): string {
+    try {
+      const urlObj = new URL(url);
+      return urlObj.pathname.substring(1); // Remove leading slash
+    } catch {
+      // If not a full URL, assume it's already a url_path
+      return url.startsWith('/') ? url.substring(1) : url;
+    }
+  }
+
+  // TRIPADVISOR CHUNKED CONTINUATION: Handle chunked pull after probe completes
+  async continueTripAdvisorChunkedSync(syncJob: any, probeResult: any): Promise<void> {
+    try {
+      const metadata = JSON.parse(syncJob.metadata || '{}');
+      const totalReviews = probeResult.reviews_count || 0;
+      const chunkSize = 100; // DataForSEO recommended chunk size
+      const roundedChunkSize = Math.ceil(chunkSize / 10) * 10; // Round to billing units
+      
+      console.log(`📊 TRIPADVISOR CHUNKED: ${totalReviews} total reviews found, starting ${roundedChunkSize}-review chunks`);
+      
+      // Create first chunk task
+      const chunkTaskData = [{
+        ...(metadata.tripadvisorUrl ? 
+          { url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl) } : 
+          { keyword: metadata.businessName }
+        ),
+        location_name: metadata.location,
+        language_name: "English", 
+        depth: roundedChunkSize,
+        sort_by: "most_recent",
+        tag: `ta_chunk_1_${syncJob.businessId}`,
+        postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+      }];
+
+      const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', chunkTaskData);
+      
+      if (!taskResponse.tasks?.[0]?.id) {
+        throw new Error('Failed to create TripAdvisor chunk task');
+      }
+
+      const chunkTaskId = taskResponse.tasks[0].id;
+      
+      // FIXED: Update sync job with chunked tracking AND record chunk task mapping
+      const { storage } = await import('../storage');
+      await storage.updateReviewSyncJob(syncJob.id, {
+        dataforSeoTaskId: chunkTaskId, // Track current chunk task
+        metadata: JSON.stringify({
+          ...metadata,
+          phase: 'chunking',
+          totalReviews,
+          chunkSize: roundedChunkSize,
+          chunkNumber: 1,
+          collectedReviewIds: [],
+          noNewInRow: 0,
+          chunkTaskIds: [chunkTaskId] // Track all chunk task IDs for webhook correlation
+        })
+      });
+
+      console.log(`🔄 TRIPADVISOR CHUNK 1: Task ${chunkTaskId} created for ${roundedChunkSize} reviews`);
+      
+    } catch (error) {
+      console.error('Failed to continue TripAdvisor chunked sync:', error);
+      throw error;
+    }
+  }
+
+  // TRIPADVISOR CHUNKED PROCESSING: Handle chunk results and continue chunking
+  async processTripAdvisorChunk(syncJob: any, chunkResult: any): Promise<void> {
+    try {
+      const metadata = JSON.parse(syncJob.metadata || '{}');
+      const { storage } = await import('../storage');
+      
+      // Extract reviews and deduplicate by review_id
+      const reviews: any[] = chunkResult.items || [];
+      const existingReviewIds = new Set(metadata.collectedReviewIds || []);
+      const newReviews = reviews.filter(review => 
+        review.review_id && !existingReviewIds.has(review.review_id)
+      );
+      
+      console.log(`📊 CHUNK ${metadata.chunkNumber}: ${reviews.length} reviews returned, ${newReviews.length} new (${existingReviewIds.size} already collected)`);
+      
+      // Process and save new reviews
+      if (newReviews.length > 0) {
+        const processedReviews = newReviews.map((review): InsertExternalReview => ({
+          businessId: syncJob.businessId,
+          source: 'tripadvisor',
+          sourceReviewId: review.review_id,
+          reviewerName: review.reviewer_name || 'Anonymous',
+          reviewerAvatar: review.reviewer_image || null,
+          rating: (review.rating as any)?.value || review.rating || 3,
+          reviewText: review.review_text || '',
+          reviewDate: review.review_datetime ? new Date(review.review_datetime) : new Date(),
+          sourceUrl: review.source_url,
+          metadata: JSON.stringify(review)
+        }));
+
+        await storage.bulkCreateExternalReviews(processedReviews);
+        
+        // Update collected IDs
+        newReviews.forEach(review => existingReviewIds.add(review.review_id));
+      }
+      
+      // Update metadata with progress
+      const newNoNewInRow = newReviews.length === 0 ? (metadata.noNewInRow || 0) + 1 : 0;
+      const updatedMetadata = {
+        ...metadata,
+        collectedReviewIds: Array.from(existingReviewIds),
+        noNewInRow: newNoNewInRow
+      };
+      
+      // Check stopping conditions (DataForSEO chunked approach)
+      const shouldContinue = existingReviewIds.size < metadata.totalReviews && newNoNewInRow < 2;
+      
+      if (shouldContinue) {
+        // Create next chunk
+        const nextChunkNumber = metadata.chunkNumber + 1;
+        const nextChunkTaskData = [{
+          ...(metadata.tripadvisorUrl ? 
+            { url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl) } : 
+            { keyword: metadata.businessName }
+          ),
+          location_name: metadata.location,
+          language_name: "English",
+          depth: metadata.chunkSize,
+          sort_by: "most_recent",
+          tag: `ta_chunk_${nextChunkNumber}_${syncJob.businessId}`,
+          postback_url: `https://${process.env.REPLIT_DOMAINS}/api/dataforseo/pingback?token=${encodeURIComponent(process.env.DATAFORSEO_WEBHOOK_SECRET || '')}`
+        }];
+
+        const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', nextChunkTaskData);
+        
+        if (taskResponse.tasks?.[0]?.id) {
+          const nextTaskId = taskResponse.tasks[0].id;
+          
+          // FIXED: Update job with new chunk task AND track all chunk IDs
+          const chunkTaskIds = metadata.chunkTaskIds || [];
+          chunkTaskIds.push(nextTaskId);
+          
+          await storage.updateReviewSyncJob(syncJob.id, {
+            dataforSeoTaskId: nextTaskId,
+            metadata: JSON.stringify({
+              ...updatedMetadata,
+              chunkNumber: nextChunkNumber,
+              chunkTaskIds // Track all chunk task IDs for webhook correlation
+            })
+          });
+          
+          console.log(`🔄 TRIPADVISOR CHUNK ${nextChunkNumber}: Continuing chunked sync (${existingReviewIds.size}/${metadata.totalReviews} collected)`);
+        } else {
+          throw new Error('Failed to create next TripAdvisor chunk task');
+        }
+      } else {
+        // Chunked sync complete
+        await storage.updateReviewSyncJob(syncJob.id, {
+          status: 'completed',
+          completedAt: new Date(),
+          reviewsFound: metadata.totalReviews,
+          reviewsImported: existingReviewIds.size,
+          metadata: JSON.stringify(updatedMetadata)
+        });
+        
+        console.log(`✅ TRIPADVISOR CHUNKED COMPLETE: ${existingReviewIds.size}/${metadata.totalReviews} reviews imported via ${metadata.chunkNumber} chunks`);
+      }
+      
+    } catch (error) {
+      console.error('Failed to process TripAdvisor chunk:', error);
+      throw error;
+    }
+  }
+
   private determineSentiment(rating: number): string {
     if (rating >= 4) return 'positive';
     if (rating >= 3) return 'neutral';

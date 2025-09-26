@@ -1,0 +1,195 @@
+Below are step‑by‑step chunked-pull instructions for TripAdvisor reviews using DataForSEO’s Business Data → TripAdvisor → Reviews endpoints. This pattern handles very large review totals reliably (no offset parameter available) by requesting chunks, allowing overlap, and deduplicating by review_id.
+
+Summary (how it works)
+
+Probe once to get reviews_count and newest review_ids (cheap; depth=10).
+Pull in repeated chunks (each chunk requests depth = chunk_size rounded up to multiple of 10).
+Because there’s no offset, chunks will overlap. Track unique review_id values client-side and stop when you’ve collected reviews_count unique items (or when subsequent chunks add no new IDs).
+Respect rate limits, round depths to multiples of 10 (billing per 10), and poll tasks until ready or use postback_url (webhook).
+Key rules / constraints
+
+Use url_path (recommended) or keyword; supply location_code or location_name when required.
+depth: default 10; billed per 10 reviews. Always round up (e.g., 11 → 20 billed).
+No offset param: expect overlapping items across chunks — dedupe by review_id.
+Limits: keep within API call limits (POSTs and GETs). Typical per-API limit ~110 calls/min — check your account dashboard or ask support for higher limits.
+postback_url: DataForSEO sends gzip-compressed JSON; webhook must respond within 10s. If webhook fails, use tasks_ready or task_get.
+High-level algorithm
+
+Probe:
+POST depth=10, sort_by="most_recent" to /v3/business_data/tripadvisor/reviews/task_post.
+GET the task result to read reviews_count and the newest review_ids.
+Decide chunk_size:
+Choose chunk_size (e.g., 100 or 200). Round to multiple of 10 for requests.
+Loop:
+While collected_unique_count < reviews_count:
+POST a task with depth = chunk_size (rounded to 10s), url_path & location.
+Poll task_get until status_code == 20000 (or wait for postback).
+Parse items[] and add new review_ids to your DB/collection.
+If a chunk adds zero new review_ids two times in a row, stop (likely no more unique reviews or reached data limit).
+Finish:
+You should have up to reviews_count unique review entries (some businesses may hide or paginate reviews — use check_url to verify).
+Incremental updates:
+Periodically run the probe (depth=10) and import only review_ids not present in your DB.
+Practical tips
+
+Deduplicate strictly by review_id. TripAdvisor review_id is provided in items[].
+Persist review_id and review timestamp to detect edits/deletions.
+Use sort_by="most_recent" so newer items appear first and reduce the number of chunk requests needed to capture new reviews.
+If you need whole history once, do a full-pull (depth rounded to reviews_count) instead of chunking — careful with billing.
+For webhooks: return HTTP 200 immediately and process the gzip payload asynchronously.
+Monitor Tasks Ready for any tasks that failed postback or timed out.
+Example cURL (probe)
+
+# bash - Probe newest 10
+login="YOUR_LOGIN"
+password="YOUR_PASS"
+cred="$(printf ${login}:${password} | base64)"
+
+curl --location --request POST "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "url_path": "Hotel_Review-g60763-d23462501-Reviews-Margaritaville_Times_Square-New_York_City_New_York.html",
+      "location_code": 1003854,
+      "language_name": "English",
+      "depth": 10,
+      "sort_by": "most_recent",
+      "tag": "probe_1"
+    }
+  ]'
+Example cURL (chunk POST for depth 100)
+
+# bash - Chunk request (depth rounded to 100)
+curl --location --request POST "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post" \
+  --header "Authorization: Basic ${cred}" \
+  --header "Content-Type: application/json" \
+  --data-raw '[
+    {
+      "url_path": "Hotel_Review-g60763-d23462501-Reviews-Margaritaville_Times_Square-New_York_City_New_York.html",
+      "location_code": 1003854,
+      "language_name": "English",
+      "depth": 100,
+      "sort_by": "most_recent",
+      "tag": "chunk_100_1"
+    }
+  ]'
+Python example — complete chunked-pull loop (ready to adapt)
+
+# python
+import time
+import math
+import requests
+from requests.auth import HTTPBasicAuth
+
+LOGIN = "YOUR_LOGIN"
+PASS = "YOUR_PASS"
+AUTH = HTTPBasicAuth(LOGIN, PASS)
+POST_URL = "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_post"
+GET_URL = "https://api.dataforseo.com/v3/business_data/tripadvisor/reviews/task_get/{}"
+
+URL_PATH = "Hotel_Review-g60763-d23462501-Reviews-Margaritaville_Times_Square-New_York_City_New_York.html"
+LOCATION_CODE = 1003854
+LANG = "English"
+
+def create_task(payload):
+    r = requests.post(POST_URL, json=payload, auth=AUTH, timeout=60)
+    r.raise_for_status()
+    return r.json()
+
+def get_task(task_id):
+    r = requests.get(GET_URL.format(task_id), auth=AUTH, timeout=60)
+    r.raise_for_status()
+    return r.json()
+
+def wait_for_task(task_id, timeout=180, interval=2):
+    waited = 0
+    while waited < timeout:
+        res = get_task(task_id)
+        task = res["tasks"][0]
+        sc = task.get("status_code", 0)
+        if sc == 20000:
+            return task
+        if sc >= 40000:
+            raise Exception(f"Task failed: {task.get('status_message')}")
+        time.sleep(interval)
+        waited += interval
+    raise TimeoutError("Task did not complete in time")
+
+# 1) Probe
+probe_payload = [{
+    "url_path": URL_PATH,
+    "location_code": LOCATION_CODE,
+    "language_name": LANG,
+    "depth": 10,
+    "sort_by": "most_recent",
+    "tag": "probe_initial"
+}]
+probe_resp = create_task(probe_payload)
+probe_task_id = probe_resp["tasks"][0]["id"]
+probe_task = wait_for_task(probe_task_id)
+probe_result = probe_task["result"][0]
+total_reviews = probe_result.get("reviews_count", 0)
+print("Total reviews reported:", total_reviews)
+
+# 2) Chunk loop
+collected = {}  # review_id -> review object
+# Optionally pre-load saved review_ids from your DB into collected to avoid re-saving
+# collected = load_saved_reviews_map(url_path)  
+
+chunk_size = 100  # choose chunk size (will round to nearest 10)
+chunk_size = int(math.ceil(chunk_size / 10.0) * 10)
+
+no_new_in_row = 0
+max_no_new = 2  # stop after N consecutive chunks that add no new reviews
+while len(collected) < total_reviews and no_new_in_row < max_no_new:
+    payload = [{
+        "url_path": URL_PATH,
+        "location_code": LOCATION_CODE,
+        "language_name": LANG,
+        "depth": chunk_size,
+        "sort_by": "most_recent"
+    }]
+    resp = create_task(payload)
+    task_id = resp["tasks"][0]["id"]
+    task = wait_for_task(task_id, timeout=300, interval=3)
+    items = task["result"][0].get("items", [])
+    added = 0
+    for it in items:
+        rid = it.get("review_id")
+        if not rid:
+            continue
+        if rid not in collected:
+            collected[rid] = it
+            added += 1
+    print(f"Chunk added {added} new reviews; total unique = {len(collected)}")
+    if added == 0:
+        no_new_in_row += 1
+    else:
+        no_new_in_row = 0
+    # Respect rate limits: pause briefly (tune as needed)
+    time.sleep(1)
+
+print("Finished collection. Unique collected:", len(collected), "Expected:", total_reviews)
+# Save collected items to DB here (implement save logic)
+Error handling and robustness
+
+Poll with exponential backoff if tasks remain In Queue.
+If a POST returns 40006, ensure ≤100 tasks per POST.
+If postback not received, query Tasks Ready: GET /v3/business_data/tripadvisor/reviews/tasks_ready and then task_get by id.
+Watch the task.status_code in GET responses: 40602 = In Queue, 20100 = Created, 20000 = Ok.
+For large totals, you may prefer to increase chunk_size to reduce the number of POSTs (consider billing and rate limits).
+When to prefer full-pull over chunking
+
+If reviews_count is moderate and you want a one-time complete snapshot, submit one task with depth = ceil(reviews_count/10)*10. Chunking is preferable when reviews_count is very large or you need rate-limit control.
+Verification
+
+Use check_url from the task result to open TripAdvisor in Incognito and ensure the content matches what you expect.
+Compare reviews_count to the number of unique review_ids you collected; if it’s much lower, investigate hidden reviews, filters, or incorrect url_path/location_code.
+If you want, I can:
+
+Generate a ready-to-run Python or Node.js script tailored to your specific url_path and desired chunk size, or
+Produce optimized retry/backoff parameters for your environment.
+For account-specific limits, long queue times, or tasks stuck in queue, please contact support via the in-app chat box or your Customer Success Manager so they can inspect server-side logs. You can also email info@dataforseo.com. For custom solutions, pricing, or refunds contact anna.chernishenko@dataforseo.com.
+
+Would you like the chunked script generated now for a specific TripAdvisor url_path and chunk_size?
