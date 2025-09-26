@@ -551,7 +551,152 @@ export class DataForSEOService {
     return chunks;
   }
 
-  // DataForSEO OFFICIAL APPROACH: Extended Reviews with probe-then-chunk strategy
+  // NEW: Create Google reviews task and return task ID for tracking
+  async createGoogleReviewsTask(
+    businessId: string, 
+    businessName: string, 
+    placeId?: string, 
+    location: string = 'United States',
+    totalDesired: number = 2000
+  ): Promise<{ taskId: string; source: 'google' }> {
+    try {
+      console.log(`🎆 CREATING GOOGLE TASK: Using probe-then-chunk strategy`);
+      
+      // Step 1: Probe with small depth to get exact reviews_count
+      console.log(`🔍 PROBE PHASE: Creating depth=10 probe to discover exact review count`);
+      
+      const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
+      const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
+      const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
+      
+      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
+        throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook-based sync in production');
+      }
+      
+      const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
+      
+      // Create probe task using Extended Reviews endpoint
+      const probeTag = `probe:${businessId}:${Date.now()}`;
+      const probeTaskData = {
+        ...(placeId ? { place_id: placeId } : { 
+          location_name: location,
+          language_name: 'English',
+          keyword: businessName 
+        }),
+        depth: 10, // Small probe
+        tag: probeTag,
+        postback_url: postbackUrl
+      };
+      
+      console.log(`🎯 Submitting probe task (tag: ${probeTag})`);
+      
+      // Use Extended Reviews endpoint for richer metadata
+      const probeResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [probeTaskData]);
+      
+      if (!probeResponse.tasks || probeResponse.tasks.length === 0) {
+        throw new Error('Failed to create DataForSEO probe task');
+      }
+      
+      const probeTask = probeResponse.tasks[0];
+      console.log(`✅ Probe task submitted: ${probeTask.id} (status: ${probeTask.status_code})`);
+      
+      // Step 2: Poll probe task to get reviews_count
+      console.log(`⏳ Polling probe task for reviews_count...`);
+      let reviewsCount = 0;
+      
+      for (let attempts = 1; attempts <= 15; attempts++) {
+        await new Promise(resolve => setTimeout(resolve, 3000)); // 3s intervals
+        
+        try {
+          const resultsResponse = await this.makeGetRequest(`business_data/google/extended_reviews/task_get/${probeTask.id}`);
+          const task = resultsResponse.tasks?.[0];
+          
+          if (task?.status_code === 20000 && task?.result) {
+            const result = task.result[0];
+            reviewsCount = result?.reviews_count || 0;
+            console.log(`✅ Probe discovered ${reviewsCount} total reviews`);
+            break;
+          }
+          
+          if (task?.status_code && task.status_code !== 20000 && task.status_code !== 40601 && task.status_code !== 40602) {
+            console.log(`❌ Probe failed with status ${task.status_code}: ${task.status_message}`);
+            break;
+          }
+          
+          console.log(`⏳ Probe attempt ${attempts}, status: ${task?.status_code || 'unknown'}`);
+        } catch (pollError) {
+          console.log(`⚠️ Probe polling error attempt ${attempts}:`, pollError);
+        }
+      }
+      
+      if (reviewsCount === 0) {
+        console.log(`🔄 Probe failed, attempting Google Places API for accurate count`);
+        
+        // Try Google Places API for accurate total
+        if (placeId) {
+          try {
+            const googlePlacesService = await import('../services/google-places.js');
+            const placeDetails = await googlePlacesService.googlePlacesService.getPlaceDetails(placeId);
+            if (placeDetails?.totalReviews && placeDetails.totalReviews > 0) {
+              reviewsCount = placeDetails.totalReviews;
+              console.log(`✅ Google Places API: Found ${reviewsCount} total reviews`);
+            }
+          } catch (error) {
+            console.log(`⚠️ Google Places API failed:`, error);
+          }
+        }
+        
+        // Final fallback: Use progressive chunking strategy
+        if (reviewsCount === 0) {
+          console.log(`🔄 Using progressive chunking strategy for complete coverage`);
+          // Conservative estimate that ensures we get ALL reviews
+          // We'll create multiple 1000-review chunks and let webhook handler dedupe
+          reviewsCount = Math.max(totalDesired, 5000); // Ensure comprehensive coverage
+          console.log(`📊 Progressive strategy: Planning for ${reviewsCount} reviews with deduplication`);
+        }
+      }
+      
+      // Step 3: Create single task with exact depth = total review count
+      console.log(`📦 SINGLE TASK STRATEGY: Creating 1 task with depth=${reviewsCount} (total review count)`);
+      
+      const taskTag = `biz:${businessId}|src:google|depth:${reviewsCount}`;
+      
+      const taskData = {
+        ...(placeId ? { place_id: placeId } : { 
+          location_name: location,
+          language_name: 'English',
+          keyword: businessName 
+        }),
+        depth: reviewsCount, // Set depth to exact total review count
+        tag: taskTag,
+        postback_url: postbackUrl
+      };
+      
+      console.log(`🚀 Submitting single Google task with depth=${reviewsCount}`);
+      
+      const taskResponse = await this.makeRequest('business_data/google/extended_reviews/task_post', [taskData]);
+      
+      if (!taskResponse.tasks || taskResponse.tasks.length === 0) {
+        throw new Error('Failed to create Google Extended Reviews task');
+      }
+      
+      const submittedTask = taskResponse.tasks[0];
+      console.log(`✅ Task submitted: ${submittedTask.id} (status: ${submittedTask.status_code})`);
+      
+      console.log(`🎉 GOOGLE TASK CREATED: ${submittedTask.id}`);
+      console.log(`📨 Results will be delivered to webhook (secret masked for security)`);
+      console.log(`⏱️ Expected delivery time: 5-15 minutes for ${reviewsCount} total reviews`);
+      
+      // Return task ID for tracking
+      return { taskId: submittedTask.id, source: 'google' };
+      
+    } catch (error) {
+      console.error('💥 Error creating Google reviews task:', error);
+      throw error;
+    }
+  }
+
+  // LEGACY: DataForSEO OFFICIAL APPROACH: Extended Reviews with probe-then-chunk strategy
   async getGoogleReviewsComprehensive(
     businessId: string, 
     businessName: string, 
@@ -683,10 +828,9 @@ export class DataForSEOService {
       const submittedTask = taskResponse.tasks[0];
       console.log(`✅ Task submitted: ${submittedTask.id} (status: ${submittedTask.status_code})`);
       
-      console.log(`🎉 GOOGLE COMPREHENSIVE SETUP COMPLETE: 1 task for ${businessName}`);
-      console.log(`📨 Results will be delivered to webhook (secret masked for security)`);
-      console.log(`⏱️ Expected delivery time: 5-15 minutes for ${reviewsCount} total reviews`);
-      console.log(`📊 Using DataForSEO Extended Reviews endpoint for rich metadata`);
+      // Use new task creation method and return empty array for legacy compatibility
+      const taskResult = await this.createGoogleReviewsTask(businessId, businessName, placeId, location, totalDesired);
+      console.log(`🎉 GOOGLE COMPREHENSIVE SETUP COMPLETE: Task ${taskResult.taskId} submitted`);
       
       // Return empty array - reviews will be delivered via webhook
       return [];
@@ -1078,8 +1222,141 @@ export class DataForSEOService {
     }
   }
 
+  // NEW: Create TripAdvisor reviews tasks and return task IDs for tracking
+  async createTripAdvisorReviewsTasks(
+    businessId: string, 
+    businessName: string, 
+    tripAdvisorUrl?: string,
+    location: string = 'United States',
+    totalDesired: number = 500
+  ): Promise<{ taskIds: string[]; source: 'tripadvisor' }> {
+    try {
+      console.log(`🎆 CREATING TRIPADVISOR TASKS: Using monthly date ranges`);
+      
+      // Step 1: Extract url_path from TripAdvisor URL (required for accuracy)
+      let urlPath: string | undefined;
+      if (tripAdvisorUrl) {
+        urlPath = this.extractTripAdvisorUrlPath(tripAdvisorUrl);
+        if (urlPath) {
+          console.log(`📍 Extracted TripAdvisor url_path: ${urlPath}`);
+        } else {
+          throw new Error('Could not extract valid url_path from TripAdvisor URL - this is required for TripAdvisor API');
+        }
+      } else {
+        throw new Error('TripAdvisor URL is required for accurate review targeting');
+      }
+      
+      // Step 2: Create webhook setup
+      const domain = process.env.REPLIT_DEV_DOMAIN || 'https://your-domain.replit.app';
+      const baseUrl = domain.startsWith('http') ? `${domain}/api/dataforseo/postback` : `https://${domain}/api/dataforseo/postback`;
+      const webhookSecret = process.env.DATAFORSEO_WEBHOOK_SECRET || 'dev-fallback-secret';
+      
+      if (!process.env.DATAFORSEO_WEBHOOK_SECRET && process.env.NODE_ENV === 'production') {
+        throw new Error('DATAFORSEO_WEBHOOK_SECRET environment variable is required for webhook-based sync in production');
+      }
+      
+      const postbackUrl = `${baseUrl}?secret=${encodeURIComponent(webhookSecret)}`;
+      const tasks: any[] = [];
+      
+      // Step 3: Generate 12 monthly date ranges (last 12 months)
+      const currentDate = new Date();
+      
+      console.log(`📅 CREATING 12 MONTHLY TASKS: Last 12 months for comprehensive coverage`);
+      
+      let taskCount = 0;
+      
+      for (let i = 0; i < 12; i++) {
+        const date = new Date(currentDate.getFullYear(), currentDate.getMonth() - i, 1);
+        const year = date.getFullYear();
+        const month = date.getMonth() + 1;
+        
+        // Calculate date range for this month
+        const dateFrom = `${year}-${month.toString().padStart(2, '0')}-01`;
+        const lastDay = new Date(year, month, 0).getDate(); // Last day of month
+        const dateTo = `${year}-${month.toString().padStart(2, '0')}-${lastDay.toString().padStart(2, '0')}`;
+        
+        const tag = `ta:${businessId}:month:${month}:${businessId}`;
+        
+        const taskData: any = {
+          language_name: 'English',
+          date_from: dateFrom,
+          date_to: dateTo,
+          sort_by: 'newest',
+          tag: tag,
+          postback_url: postbackUrl,
+          url_path: urlPath // Use extracted url_path for precise targeting
+        };
+        
+        tasks.push(taskData);
+        taskCount++;
+        
+        console.log(`📅 Task ${taskCount}: ${dateFrom} to ${dateTo}`);
+      }
+      
+      console.log(`📊 TOTAL TASKS CREATED: ${taskCount} monthly date ranges`);
+      console.log(`🚀 SUBMITTING ${taskCount} TRIPADVISOR TASKS`);
+      
+      // Submit tasks in batches of 10 to avoid payload limits
+      const batchSize = 10;
+      const batches = [];
+      for (let i = 0; i < tasks.length; i += batchSize) {
+        batches.push(tasks.slice(i, i + batchSize));
+      }
+      
+      console.log(`📦 BATCHING: ${batches.length} batches of ${batchSize} tasks each`);
+      
+      let totalSubmitted = 0;
+      const submittedTaskIds: string[] = [];
+      
+      for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
+        const batch = batches[batchIndex];
+        
+        try {
+          const taskResponse = await this.makeRequest('business_data/tripadvisor/reviews/task_post', batch);
+          
+          if (taskResponse.tasks && taskResponse.tasks.length > 0) {
+            totalSubmitted += taskResponse.tasks.length;
+            console.log(`✅ Batch ${batchIndex + 1}/${batches.length}: ${taskResponse.tasks.length} tasks submitted`);
+            
+            // Collect task IDs
+            for (const task of taskResponse.tasks) {
+              submittedTaskIds.push(task.id);
+            }
+            
+            // Log status codes for first batch to verify success
+            if (batchIndex === 0) {
+              for (const task of taskResponse.tasks) {
+                console.log(`📋 Task ${task.id}: status ${task.status_code}`);
+              }
+            }
+          }
+          
+          // Small delay between batches to be respectful
+          if (batchIndex < batches.length - 1) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+          
+        } catch (batchError) {
+          console.error(`❌ Error in batch ${batchIndex + 1}:`, batchError);
+          // Continue with next batch
+        }
+      }
+      
+      console.log(`🎉 TRIPADVISOR TASKS CREATED: ${submittedTaskIds.length} task IDs`);
+      console.log(`📨 TripAdvisor results will be delivered to webhook (secret masked for security)`);
+      console.log(`⏱️ Expected delivery time: 10-30 minutes for complete monthly data`);
+      
+      // Return task IDs for tracking
+      return { taskIds: submittedTaskIds, source: 'tripadvisor' };
+      
+    } catch (error) {
+      console.error('💥 Error creating TripAdvisor reviews tasks:', error);
+      throw error;
+    }
+  }
+
   /**
-   * Comprehensive TripAdvisor review sync using explicit date ranges (240 tasks for 20 years)
+   * LEGACY: Comprehensive TripAdvisor review sync using explicit date ranges (240 tasks for 20 years)
    * Uses proper date_from/date_to parameters instead of unsupported months array
    */
   async getTripAdvisorReviewsComprehensive(
@@ -1201,10 +1478,9 @@ export class DataForSEOService {
         }
       }
       
-      console.log(`🎉 TRIPADVISOR COMPREHENSIVE SETUP COMPLETE: ${totalSubmitted}/${taskCount} tasks submitted for ${businessName}`);
-      console.log(`📨 TripAdvisor results will be delivered to webhook (secret masked for security)`);
-      console.log(`⏱️ Expected delivery time: 10-30 minutes for complete 20-year historical data`);
-      console.log(`📊 Each task covers one month with explicit date filtering for maximum accuracy`);
+      // Use new task creation method and return empty array for legacy compatibility
+      const taskResult = await this.createTripAdvisorReviewsTasks(businessId, businessName, tripAdvisorUrl, location, totalDesired);
+      console.log(`🎉 TRIPADVISOR COMPREHENSIVE SETUP COMPLETE: ${taskResult.taskIds.length} tasks submitted`);
       
       // Return empty array - reviews will be delivered via webhook
       return [];
