@@ -1235,7 +1235,7 @@ export class DataForSEOService {
             }));
           
           // Save reviews to database with deduplication
-          const existingReviews = await storage.getExternalReviews(businessId);
+          const existingReviews = await storage.getExternalReviewsByBusiness(businessId);
           const existingIds = new Set(existingReviews.map(r => r.sourceReviewId));
           const newReviews = processedReviews.filter(r => !existingIds.has(r.sourceReviewId));
           
@@ -1244,6 +1244,14 @@ export class DataForSEOService {
           if (newReviews.length > 0) {
             await storage.bulkCreateExternalReviews(newReviews);
           }
+          
+          // Update business TripAdvisor review count
+          const totalTripAdvisorReviews = await storage.getExternalReviewsBySource(businessId, 'tripadvisor');
+          await storage.updateBusiness(businessId, {
+            tripadvisorReviewCount: totalTripAdvisorReviews.length,
+            lastSyncDate: new Date()
+          });
+          console.log(`📊 BUSINESS UPDATE: Updated TripAdvisor count to ${totalTripAdvisorReviews.length} reviews`);
           
           // Mark job as completed
           await storage.updateReviewSyncJob(job.id, {
@@ -1289,13 +1297,21 @@ export class DataForSEOService {
             }));
           
           // Save reviews to database with deduplication
-          const existingReviews = await storage.getExternalReviews(businessId);
+          const existingReviews = await storage.getExternalReviewsByBusiness(businessId);
           const existingIds = new Set(existingReviews.map(r => r.sourceReviewId));
           const newReviews = processedReviews.filter(r => !existingIds.has(r.sourceReviewId));
           
           if (newReviews.length > 0) {
             await storage.bulkCreateExternalReviews(newReviews);
           }
+          
+          // Update business TripAdvisor review count
+          const totalTripAdvisorReviews = await storage.getExternalReviewsBySource(businessId, 'tripadvisor');
+          await storage.updateBusiness(businessId, {
+            tripadvisorReviewCount: totalTripAdvisorReviews.length,
+            lastSyncDate: new Date()
+          });
+          console.log(`📊 BUSINESS UPDATE: Updated TripAdvisor count to ${totalTripAdvisorReviews.length} reviews`);
           
           // Mark job as completed
           await storage.updateReviewSyncJob(job.id, {

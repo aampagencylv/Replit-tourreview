@@ -327,10 +327,10 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Imported</p>
                 <p className="text-2xl font-bold text-green-600" data-testid="text-imported-reviews">
-                  {reviews.length}
+                  {filteredAndSortedReviews.length}
                 </p>
                 <p className="text-xs text-gray-500 mt-1">
-                  {reviews.filter(r => r.isApproved).length} approved • {reviews.filter(r => r.isPublished).length} published
+                  {filteredAndSortedReviews.filter(r => r.isApproved).length} approved • {filteredAndSortedReviews.filter(r => r.isPublished).length} published
                 </p>
               </div>
               <MessageSquare className="h-8 w-8 text-green-600" />
@@ -344,13 +344,13 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
               <div>
                 <p className="text-sm text-gray-600 dark:text-gray-400">Avg Rating</p>
                 <p className="text-2xl font-bold text-yellow-600" data-testid="text-avg-rating">
-                  {reviews.length > 0 ? 
-                    (reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length).toFixed(1) : 
+                  {filteredAndSortedReviews.length > 0 ? 
+                    (filteredAndSortedReviews.reduce((acc, r) => acc + r.rating, 0) / filteredAndSortedReviews.length).toFixed(1) : 
                     '0.0'
                   }
                 </p>
                 <p className="text-xs text-gray-500 mt-1">
-                  From {reviews.length} imported reviews
+                  From {filteredAndSortedReviews.length} imported reviews
                 </p>
               </div>
               <Star className="h-8 w-8 text-yellow-600" />
@@ -399,7 +399,7 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
                   data-testid="button-external-reviews"
                 >
                   <Globe className="h-4 w-4" />
-                  <span>External Reviews ({reviews.length})</span>
+                  <span>External Reviews ({filteredAndSortedReviews.length})</span>
                 </Button>
                 <Button
                   variant={showVideoReviews ? "default" : "outline"}
