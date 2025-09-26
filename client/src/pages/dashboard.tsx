@@ -60,10 +60,10 @@ export default function Dashboard({ businessId }: DashboardProps) {
       : 0
   }));
 
-  // Recent activity
+  // Recent activity - Show more reviews for better dashboard insight
   const recentReviews = externalReviews
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 5);
+    .slice(0, 15);
 
   const recentTestimonials = testimonials
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
@@ -267,22 +267,23 @@ export default function Dashboard({ businessId }: DashboardProps) {
               </Link>
             </CardHeader>
             <CardContent>
-              <div className="space-y-4">
+              <div className="max-h-96 overflow-y-auto space-y-3">
                 {recentReviews.length > 0 ? (
                   recentReviews.map((review) => (
-                    <div key={review.id} className="flex space-x-3 p-3 border rounded-lg">
-                      <Avatar className="h-8 w-8">
+                    <div key={review.id} className="flex space-x-3 p-3 border rounded-lg hover:bg-muted/20 transition-colors">
+                      <Avatar className="h-8 w-8 flex-shrink-0">
+                        <AvatarImage src={review.reviewerAvatar || undefined} />
                         <AvatarFallback>{review.reviewerName?.charAt(0) || 'U'}</AvatarFallback>
                       </Avatar>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center space-x-2">
-                            <span className="text-sm font-medium">{review.reviewerName}</span>
-                            <Badge variant={review.source === 'google' ? 'default' : 'secondary'} className="text-xs">
+                            <span className="text-sm font-medium truncate">{review.reviewerName}</span>
+                            <Badge variant={review.source === 'google' ? 'default' : 'secondary'} className="text-xs flex-shrink-0">
                               {review.source}
                             </Badge>
                           </div>
-                          <div className="flex items-center">
+                          <div className="flex items-center flex-shrink-0">
                             {[...Array(5)].map((_, i) => (
                               <Star
                                 key={i}
@@ -295,12 +296,25 @@ export default function Dashboard({ businessId }: DashboardProps) {
                             ))}
                           </div>
                         </div>
-                        <p className="text-sm text-muted-foreground truncate mt-1">
+                        <p className="text-sm text-muted-foreground line-clamp-2 mt-1">
                           {review.reviewText}
                         </p>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {new Date(review.createdAt).toLocaleDateString()}
-                        </p>
+                        <div className="flex items-center justify-between mt-2">
+                          <p className="text-xs text-muted-foreground">
+                            {review.reviewDate ? new Date(review.reviewDate).toLocaleDateString() : new Date(review.createdAt).toLocaleDateString()}
+                          </p>
+                          {review.sourceUrl && (
+                            <a 
+                              href={review.sourceUrl} 
+                              target="_blank" 
+                              rel="noopener noreferrer"
+                              className="text-xs text-primary hover:underline flex items-center"
+                            >
+                              <ExternalLink className="h-3 w-3 mr-1" />
+                              View original
+                            </a>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))

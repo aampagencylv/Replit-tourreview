@@ -881,15 +881,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let taskSource = '';
         
         if (source === 'google') {
-          console.log('🚀 Creating Google reviews task with task ID tracking');
-          const taskResult = await dataForSEOService.createGoogleReviewsTaskDataForSEOOfficial(
+          console.log('🚀 Using existing working Google poke-and-pull system');
+          const googleDepth = Math.ceil((business.googleReviewCount || 50) / 10) * 10; // Round up to nearest 10
+          console.log(`📊 Using business.googleReviewCount: ${business.googleReviewCount}, depth: ${googleDepth}`);
+          const taskResult = await dataForSEOService.startGoogleReviewsSync(
             req.params.businessId, 
             business.name, 
             placeId,
+            googleDepth
           );
           taskIds = [taskResult.taskId];
-          taskSource = taskResult.source;
-          console.log(`✅ Google task created: ${taskResult.taskId}`);
+          taskSource = 'google';
+          console.log(`✅ Google task created using working system: ${taskResult.taskId}`);
         } else if (source === 'tripadvisor') {
           console.log('🚀 Creating TripAdvisor chunked sync with task ID tracking');
           const taskResult = await dataForSEOService.startTripAdvisorReviewsSync(
