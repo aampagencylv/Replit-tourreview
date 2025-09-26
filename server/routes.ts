@@ -1833,9 +1833,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (contentEncoding === 'gzip') {
         console.log('🗜️ Decompressing gzip payload');
         const zlib = await import('zlib');
-        rawBody = zlib.gunzipSync(req.body);
+        
+        // Ensure req.body is a Buffer before decompression
+        let bodyBuffer: Buffer;
+        if (Buffer.isBuffer(req.body)) {
+          bodyBuffer = req.body;
+        } else if (typeof req.body === 'string') {
+          bodyBuffer = Buffer.from(req.body, 'utf8');
+        } else {
+          // If req.body is already parsed as an object, it means it's not gzipped
+          console.log('⚠️ Body already parsed as object, treating as raw JSON');
+          rawBody = Buffer.from(JSON.stringify(req.body), 'utf8');
+          bodyBuffer = rawBody;
+        }
+        
+        try {
+          rawBody = zlib.gunzipSync(bodyBuffer);
+        } catch (decompressError) {
+          console.log('⚠️ Gzip decompression failed, treating as raw data:', decompressError);
+          rawBody = bodyBuffer;
+        }
       } else {
-        rawBody = req.body;
+        rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body), 'utf8');
       }
       
       // Parse the JSON payload (handle case where body is already parsed)
