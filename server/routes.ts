@@ -64,9 +64,28 @@ if (!fs.existsSync('uploads')) {
   fs.mkdirSync('uploads');
 }
 
-// Authentication middleware to check if user is logged in
+// Authentication middleware to check if user is logged in (password or OAuth)
 function requireAuth(req: any, res: any, next: any) {
+  let userId = null;
+  
+  // Check for traditional session auth
   if (req.session?.userId) {
+    userId = req.session.userId;
+  }
+  // Check for Replit OAuth auth
+  else if (req.isAuthenticated?.() && req.user?.claims?.sub) {
+    userId = req.user.claims.sub;
+    // Bootstrap session for OAuth users to maintain compatibility
+    if (!req.session.userId) {
+      req.session.userId = userId;
+      // Also set businessId if available in OAuth user context
+      if ((req.user as any)?.businessId) {
+        req.session.businessId = (req.user as any).businessId;
+      }
+    }
+  }
+  
+  if (userId) {
     next();
   } else {
     res.status(401).json({ message: 'Authentication required' });

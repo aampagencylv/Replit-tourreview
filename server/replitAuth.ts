@@ -53,13 +53,31 @@ function updateUserSession(
 }
 
 async function upsertUser(claims: any) {
-  await storage.upsertUser({
+  const user = await storage.upsertUser({
     id: claims["sub"],
     email: claims["email"],
     firstName: claims["first_name"],
     lastName: claims["last_name"],
     profileImageUrl: claims["profile_image_url"],
   });
+  
+  // Ensure OAuth user has at least one business (for app compatibility)
+  const businesses = await storage.getBusinessesByUser(user.id);
+  if (businesses.length === 0) {
+    await storage.createBusiness({
+      userId: user.id,
+      name: `${user.firstName || 'User'}'s Business`,
+      email: user.email || `user-${user.id}@example.com`,
+      ratingThreshold: 4,
+      ratingStyle: 'emoji',
+      googleReviewCount: 0,
+      tripadvisorReviewCount: 0,
+      lastGoogleSyncCount: 0,
+      lastTripAdvisorSyncCount: 0,
+    });
+  }
+  
+  return user;
 }
 
 export async function setupReplitAuth(app: Express) {
@@ -84,7 +102,18 @@ export async function setupReplitAuth(app: Express) {
   ) => {
     const user = {};
     updateUserSession(user, tokens);
-    await upsertUser(tokens.claims());
+    
+    // Upsert user and ensure business context
+    const dbUser = await upsertUser(tokens.claims());
+    
+    // Get user's businesses for session context
+    const businesses = await storage.getBusinessesByUser(dbUser.id);
+    const defaultBusiness = businesses[0];
+    
+    // Store business context in user object for session setup
+    (user as any).businessId = defaultBusiness?.id;
+    (user as any).userId = dbUser.id;
+    
     verified(null, user);
   };
 
