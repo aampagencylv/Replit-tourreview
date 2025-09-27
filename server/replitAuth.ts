@@ -144,9 +144,34 @@ export async function setupReplitAuth(app: Express) {
 
   app.get("/api/auth/replit/callback", (req, res, next) => {
     const strategy = `replitauth:${req.hostname}`;
-    passport.authenticate(strategy, {
-      successReturnToOrRedirect: "/",
-      failureRedirect: "/login", // Redirect to existing login page on failure
+    passport.authenticate(strategy, (err: any, user: any) => {
+      if (err) {
+        console.error('OAuth authentication error:', err);
+        return res.redirect('/login?error=oauth_error');
+      }
+      
+      if (!user) {
+        console.error('OAuth authentication failed - no user returned');
+        return res.redirect('/login?error=oauth_failed');
+      }
+      
+      // Log in the user and set up session
+      req.logIn(user, (loginErr: any) => {
+        if (loginErr) {
+          console.error('Session login error:', loginErr);
+          return res.redirect('/login?error=session_error');
+        }
+        
+        // Ensure session has userId and businessId for compatibility
+        (req.session as any).userId = user.userId;
+        if (user.businessId) {
+          (req.session as any).businessId = user.businessId;
+        }
+        
+        console.log('OAuth login successful, redirecting to dashboard');
+        // Redirect to dashboard after successful authentication
+        return res.redirect('/dashboard');
+      });
     })(req, res, next);
   });
 
