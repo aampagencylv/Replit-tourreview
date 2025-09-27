@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,10 @@ interface SettingsPageProps {
 export default function SettingsPage({ businessId }: SettingsPageProps) {
   const { toast } = useToast();
   const [newServiceType, setNewServiceType] = useState("");
+  const [tripAdvisorUrl, setTripAdvisorUrl] = useState("");
+  const [businessSearchQuery, setBusinessSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
 
   // Fetch business data
   const { data: business, isLoading } = useQuery({
@@ -35,6 +39,13 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
       return response.json() as Promise<Business>;
     }
   });
+
+  // Initialize TripAdvisor URL when business data loads
+  useEffect(() => {
+    if (business?.tripadvisorReviewUrl) {
+      setTripAdvisorUrl(business.tripadvisorReviewUrl);
+    }
+  }, [business?.tripadvisorReviewUrl]);
 
   // Fetch Google My Business connection status
   const { data: googleStatus } = useQuery<{
@@ -111,6 +122,50 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     },
   });
 
+  // Business search functionality
+  const searchBusinessMutation = useMutation({
+    mutationFn: async (query: string) => {
+      const response = await apiRequest('GET', `/api/business/search?query=${encodeURIComponent(query)}`);
+      return response.json();
+    },
+    onSuccess: (data) => {
+      setSearchResults(data.businesses || []);
+      setIsSearching(false);
+    },
+    onError: () => {
+      toast({
+        title: 'Search Error',
+        description: 'Failed to search for businesses. Please try again.',
+        variant: 'destructive',
+      });
+      setIsSearching(false);
+    },
+  });
+
+  // Set Place ID
+  const setPlaceIdMutation = useMutation({
+    mutationFn: async (placeId: string) => {
+      const response = await apiRequest('PATCH', `/api/businesses/${businessId}`, { placeId });
+      return response.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: 'Success!',
+        description: 'Business Place ID has been updated successfully.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+      setSearchResults([]);
+      setBusinessSearchQuery('');
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Error',
+        description: 'Failed to update Place ID. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
   const handleAddServiceType = () => {
     if (!newServiceType.trim() || !business) return;
     
@@ -148,6 +203,26 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
       return;
     }
     connectGoogleMutation.mutate();
+  };
+
+  const handleSearchBusiness = () => {
+    if (!businessSearchQuery.trim()) return;
+    setIsSearching(true);
+    setSearchResults([]);
+    searchBusinessMutation.mutate(businessSearchQuery);
+  };
+
+  const handleSelectBusiness = (result: any) => {
+    const placeId = result.place_id || result.placeId;
+    if (!placeId) {
+      toast({
+        title: 'Error',
+        description: 'Place ID not found in search result',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setPlaceIdMutation.mutate(placeId);
   };
 
   if (isLoading) {
@@ -344,6 +419,65 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
               </div>
             </div>
 
+            {/* Business Search Section */}
+            {!business.placeId && (
+              <div className="space-y-4 p-4 border rounded-lg bg-muted/50">
+                <div className="space-y-2">
+                  <Label htmlFor="business-search">Find Your Business</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="business-search"
+                      placeholder="Search for your business name (e.g. Vegas Jeep Tours)"
+                      value={businessSearchQuery}
+                      onChange={(e) => setBusinessSearchQuery(e.target.value)}
+                      onKeyPress={(e) => e.key === 'Enter' && handleSearchBusiness()}
+                      data-testid="input-business-search"
+                    />
+                    <Button
+                      onClick={handleSearchBusiness}
+                      disabled={isSearching || !businessSearchQuery.trim()}
+                      data-testid="button-search-business"
+                    >
+                      {isSearching ? 'Searching...' : 'Search'}
+                    </Button>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Search for your business to automatically set the Google Place ID for enhanced integration
+                  </p>
+                </div>
+
+                {/* Search Results */}
+                {searchResults.length > 0 && (
+                  <div className="space-y-2">
+                    <Label>Search Results</Label>
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {searchResults.map((result, index) => (
+                        <div
+                          key={index}
+                          className="flex items-center justify-between p-3 border rounded cursor-pointer hover:bg-background"
+                          onClick={() => handleSelectBusiness(result)}
+                          data-testid={`result-business-${index}`}
+                        >
+                          <div>
+                            <div className="font-medium">{result.name}</div>
+                            <div className="text-sm text-muted-foreground">{result.address}</div>
+                            {result.rating && (
+                              <div className="text-xs text-muted-foreground">
+                                Rating: {result.rating} ⭐ ({result.total_ratings} reviews)
+                              </div>
+                            )}
+                          </div>
+                          <Button size="sm" variant="outline">
+                            Select
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label htmlFor="google-review-url">Google Review Collection URL</Label>
               <Input
@@ -402,13 +536,22 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
 
             <div className="space-y-2">
               <Label htmlFor="tripadvisor-review-url">TripAdvisor Review Collection URL</Label>
-              <Input
-                id="tripadvisor-review-url"
-                placeholder="https://www.tripadvisor.com/UserReviewEdit-..."
-                value={business.tripadvisorReviewUrl || ""}
-                onChange={(e) => handleUpdateTripAdvisorReviewUrl(e.target.value)}
-                data-testid="input-tripadvisor-review-url"
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="tripadvisor-review-url"
+                  placeholder="https://www.tripadvisor.com/UserReviewEdit-..."
+                  value={tripAdvisorUrl}
+                  onChange={(e) => setTripAdvisorUrl(e.target.value)}
+                  data-testid="input-tripadvisor-review-url"
+                />
+                <Button
+                  onClick={() => handleUpdateTripAdvisorReviewUrl(tripAdvisorUrl)}
+                  disabled={updateBusinessMutation.isPending}
+                  data-testid="button-save-tripadvisor"
+                >
+                  {updateBusinessMutation.isPending ? 'Saving...' : 'Save'}
+                </Button>
+              </div>
               <p className="text-sm text-muted-foreground">
                 Your TripAdvisor review collection link
               </p>

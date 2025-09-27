@@ -535,8 +535,42 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined> {
-    const result = await this.db.update(reviewSyncJobs).set(updates).where(eq(reviewSyncJobs.id, id)).returning();
-    return result[0];
+    try {
+      const result = await this.db.update(reviewSyncJobs).set(updates).where(eq(reviewSyncJobs.id, id)).returning();
+      return result[0];
+    } catch (error: any) {
+      // Handle unique constraint violation on (source, dataforSeoTaskId)
+      if (error.code === '23505' && error.constraint === 'source_task_unique') {
+        console.log(`[INFO] DataForSEO task ID already exists, checking if it's the same job...`);
+        
+        // If we're trying to set a dataforSeoTaskId that already exists, 
+        // check if it's the same sync job or a different one
+        if (updates.dataforSeoTaskId) {
+          const existingJob = await this.db.select()
+            .from(reviewSyncJobs)
+            .where(eq(reviewSyncJobs.id, id))
+            .limit(1);
+            
+          if (existingJob[0]) {
+            // If this is the same job trying to update with the same task ID, just return it
+            const currentJob = existingJob[0];
+            if (currentJob.dataforSeoTaskId === updates.dataforSeoTaskId) {
+              console.log(`[INFO] Same job updating with same task ID, skipping duplicate update`);
+              return currentJob;
+            }
+            
+            // Different task ID conflict - remove the task ID from updates and proceed
+            console.log(`[WARN] Task ID conflict detected, updating job without task ID change`);
+            const { dataforSeoTaskId, ...safeUpdates } = updates;
+            const result = await this.db.update(reviewSyncJobs).set(safeUpdates).where(eq(reviewSyncJobs.id, id)).returning();
+            return result[0];
+          }
+        }
+      }
+      
+      // Re-throw other errors
+      throw error;
+    }
   }
 
   // Google OAuth Token methods
