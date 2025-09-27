@@ -183,20 +183,26 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
   // Automatic Google review sync after Place ID is set
   const triggerGoogleSyncMutation = useMutation({
     mutationFn: async () => {
-      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source: 'google' });
+      // Use the working robust sync endpoint that requires place_id
+      const placeId = business?.placeId;
+      if (!placeId) {
+        throw new Error('Place ID is required for Google review sync');
+      }
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/google/sync-robust`, { place_id: placeId });
     },
     onSuccess: () => {
       toast({
         title: 'Google Reviews Syncing',
-        description: 'Your Google reviews are being imported in the background.',
+        description: 'Your Google reviews are being imported using the robust sync method.',
       });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
     },
-    onError: () => {
+    onError: (error: any) => {
       toast({
-        title: 'Sync Started with Delay',
-        description: 'Google review sync has been queued and will start shortly.',
+        title: 'Sync Error',
+        description: error?.message || 'Failed to start Google review sync. Please try again.',
+        variant: 'destructive',
       });
     },
   });
@@ -204,20 +210,26 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
   // Automatic TripAdvisor review sync after URL is set
   const triggerTripAdvisorSyncMutation = useMutation({
     mutationFn: async () => {
-      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source: 'tripadvisor' });
+      // Use the working robust sync endpoint that requires tripadvisorUrl
+      const tripadvisorUrl = business?.tripadvisorReviewUrl;
+      if (!tripadvisorUrl) {
+        throw new Error('TripAdvisor URL is required for TripAdvisor review sync');
+      }
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/tripadvisor/sync-robust`, { tripadvisorUrl });
     },
     onSuccess: () => {
       toast({
         title: 'TripAdvisor Reviews Syncing',
-        description: 'Your TripAdvisor reviews are being imported in the background.',
+        description: 'Your TripAdvisor reviews are being imported using the robust sync method.',
       });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
     },
-    onError: () => {
+    onError: (error: any) => {
       toast({
-        title: 'Sync Started with Delay',
-        description: 'TripAdvisor review sync has been queued and will start shortly.',
+        title: 'Sync Error',
+        description: error?.message || 'Failed to start TripAdvisor review sync. Please try again.',
+        variant: 'destructive',
       });
     },
   });
