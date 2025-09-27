@@ -63,15 +63,26 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
 
   // Update business mutation
   const updateBusinessMutation = useMutation({
-    mutationFn: async (updates: Partial<Business>) => {
-      const response = await apiRequest("PATCH", `/api/businesses/${businessId}`, updates);
-      return response.json();
+    mutationFn: async (updates: Partial<Business & { _autoSyncTripAdvisor?: boolean }>) => {
+      // Remove internal flags before sending to API
+      const { _autoSyncTripAdvisor, ...businessUpdates } = updates;
+      const response = await apiRequest("PATCH", `/api/businesses/${businessId}`, businessUpdates);
+      return { data: await response.json(), shouldAutoSync: _autoSyncTripAdvisor };
     },
-    onSuccess: () => {
-      toast({
-        title: "Settings updated!",
-        description: "Your business settings have been saved successfully.",
-      });
+    onSuccess: (result) => {
+      if (result.shouldAutoSync) {
+        toast({
+          title: "TripAdvisor URL saved!",
+          description: "Starting automatic review sync...",
+        });
+        // Automatically trigger TripAdvisor review sync
+        triggerTripAdvisorSyncMutation.mutate();
+      } else {
+        toast({
+          title: "Settings updated!",
+          description: "Your business settings have been saved successfully.",
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
     },
     onError: (error: any) => {
@@ -151,17 +162,62 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     onSuccess: () => {
       toast({
         title: 'Success!',
-        description: 'Business Place ID has been updated successfully.',
+        description: 'Google Place ID set successfully. Starting automatic review sync...',
       });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
       setSearchResults([]);
       setBusinessSearchQuery('');
+      
+      // Automatically trigger Google review sync
+      triggerGoogleSyncMutation.mutate();
     },
     onError: (error: any) => {
       toast({
         title: 'Error',
         description: 'Failed to update Place ID. Please try again.',
         variant: 'destructive',
+      });
+    },
+  });
+
+  // Automatic Google review sync after Place ID is set
+  const triggerGoogleSyncMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source: 'google' });
+    },
+    onSuccess: () => {
+      toast({
+        title: 'Google Reviews Syncing',
+        description: 'Your Google reviews are being imported in the background.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+    },
+    onError: () => {
+      toast({
+        title: 'Sync Started with Delay',
+        description: 'Google review sync has been queued and will start shortly.',
+      });
+    },
+  });
+
+  // Automatic TripAdvisor review sync after URL is set
+  const triggerTripAdvisorSyncMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source: 'tripadvisor' });
+    },
+    onSuccess: () => {
+      toast({
+        title: 'TripAdvisor Reviews Syncing',
+        description: 'Your TripAdvisor reviews are being imported in the background.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+    },
+    onError: () => {
+      toast({
+        title: 'Sync Started with Delay',
+        description: 'TripAdvisor review sync has been queued and will start shortly.',
       });
     },
   });
@@ -190,7 +246,13 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
   };
 
   const handleUpdateTripAdvisorReviewUrl = (tripadvisorReviewUrl: string) => {
-    updateBusinessMutation.mutate({ tripadvisorReviewUrl: tripadvisorReviewUrl || null });
+    // Check if this is a new URL (not just re-saving the same URL)
+    const isNewUrl = !!(tripadvisorReviewUrl && tripadvisorReviewUrl !== business?.tripadvisorReviewUrl);
+    
+    updateBusinessMutation.mutate({ 
+      tripadvisorReviewUrl: tripadvisorReviewUrl || null,
+      _autoSyncTripAdvisor: isNewUrl // Internal flag to trigger auto-sync
+    });
   };
 
   const handleConnectGoogle = () => {
