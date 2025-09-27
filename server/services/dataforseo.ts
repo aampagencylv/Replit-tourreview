@@ -1201,11 +1201,13 @@ export class DataForSEOService {
       if (shouldContinue) {
         // Create next chunk
         const nextChunkNumber = metadata.chunkNumber + 1;
+        // CRITICAL: Require explicit TripAdvisor URL - no keyword fallback
+        if (!metadata.tripadvisorUrl) {
+          throw new Error('TripAdvisor URL is required for chunk continuation. No keyword fallback allowed.');
+        }
+        
         const nextChunkTaskData = [{
-          ...(metadata.tripadvisorUrl ? 
-            { url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl) } : 
-            { keyword: metadata.businessName }
-          ),
+          url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl),
           location_name: metadata.location,
           language_name: "English",
           depth: metadata.chunkSize,
