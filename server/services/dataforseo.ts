@@ -1029,14 +1029,16 @@ export class DataForSEOService {
   // ASYNC CHUNKED: Start TripAdvisor reviews sync using DataForSEO's chunked approach
   async startTripAdvisorReviewsSync(businessId: string, businessName: string, tripadvisorUrl?: string, location: string = 'United States'): Promise<{ jobId: string; taskId: string }> {
     try {
-      console.log(`🚀 TRIPADVISOR CHUNKED: Starting sync for ${businessName} using ${tripadvisorUrl ? 'URL path' : 'keyword'}`);
+      // CRITICAL: Require explicit TripAdvisor URL - no keyword fallback
+      if (!tripadvisorUrl) {
+        throw new Error('TripAdvisor URL is required for review sync. Please configure the TripAdvisor URL in business settings.');
+      }
+      
+      console.log(`🚀 TRIPADVISOR CHUNKED: Starting sync for ${businessName} using TripAdvisor URL path`);
       
       // DataForSEO CHUNKED APPROACH: First create probe task (depth=10) to get total count
       const probeTaskData = [{
-        ...(tripadvisorUrl ? 
-          { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
-          { keyword: businessName }
-        ),
+        url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl),
         location_name: location,
         language_name: "English",
         depth: 10, // Probe to get reviews_count
@@ -1253,6 +1255,11 @@ export class DataForSEOService {
   // ROBUST POLLING: TripAdvisor reviews sync using direct polling (no webhooks)
   async startRobustTripAdvisorReviewsSync(businessId: string, businessName: string, tripadvisorUrl?: string, location: string = 'United States'): Promise<{ success: boolean; jobId: string; reviewsImported: number; error?: string }> {
     try {
+      // CRITICAL: Require explicit TripAdvisor URL - no keyword fallback
+      if (!tripadvisorUrl) {
+        throw new Error('TripAdvisor URL is required for review sync. Please configure the TripAdvisor URL in business settings.');
+      }
+      
       console.log(`🔥 ROBUST TRIPADVISOR SYNC: Starting synchronous TripAdvisor reviews import for business ${businessId}`);
       
       // Create sync job for tracking
@@ -1269,10 +1276,7 @@ export class DataForSEOService {
       
       // STEP 1: Run probe with depth=10 to get total count
       const probeTaskData = [{
-        ...(tripadvisorUrl ? 
-          { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
-          { keyword: businessName }
-        ),
+        url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl),
         location_name: location,
         language_name: "English",
         depth: 10, // Probe to get total count
