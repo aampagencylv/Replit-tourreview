@@ -1313,20 +1313,58 @@ export class DataForSEOService {
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
       console.log(`📊 ROBUST TRIPADVISOR SYNC: Probe found ${totalReviews} total reviews`);
       
-      // STEP 3: Calculate full depth and run full pull
-      const fullDepth = Math.min(Math.ceil(totalReviews / 10) * 10, 2000); // Round to billing units, cap at 2000
+      // STEP 3: Calculate smart depth - only pull NEW reviews we don't have
+      const existingReviews = await storage.getExternalReviewsBySource(businessId, 'tripadvisor');
+      const existingCount = existingReviews.length;
+      const newReviewsNeeded = Math.max(0, totalReviews - existingCount);
       
-      if (fullDepth > 10) {
-        console.log(`🎯 ROBUST TRIPADVISOR SYNC: Starting full pull for ${fullDepth} reviews`);
+      console.log(`📋 SMART DEPTH: Already have ${existingCount} TripAdvisor reviews, need ${newReviewsNeeded} new ones`);
+      
+      if (newReviewsNeeded === 0) {
+        console.log(`✅ SMART DEPTH: No new reviews needed, all ${totalReviews} reviews already imported`);
+        
+        await storage.updateReviewSyncJob(job.id, {
+          status: 'completed',
+          completedAt: new Date(),
+          reviewsImported: 0,
+          errorMessage: null
+        });
+        
+        return { success: true, jobId: job.id, reviewsImported: 0 };
+      }
+      
+      // Calculate efficient depth - round to billing units (multiples of 10), but cap smartly
+      const smartDepth = Math.max(10, Math.min(Math.ceil(newReviewsNeeded / 10) * 10, 2000));
+      
+      if (newReviewsNeeded <= 10) {
+        // For small deltas (1-10), use probe results directly
+        console.log(`📋 SMALL DELTA: Only ${newReviewsNeeded} new reviews needed, using probe results`);
+        
+        const probeReviews = probeResult.items || [];
+        if (probeReviews.length > 0) {
+          const reviewData = this.transformTripAdvisorReviews(probeReviews, businessId);
+          const savedReviews = await storage.upsertExternalReviews(reviewData);
+          
+          await storage.updateReviewSyncJob(job.id, {
+            status: 'completed',
+            completedAt: new Date(),
+            reviewsImported: savedReviews.length,
+            errorMessage: null
+          });
+          
+          console.log(`✅ SMALL DELTA: Successfully imported ${savedReviews.length} reviews from probe`);
+          return { success: true, jobId: job.id, reviewsImported: savedReviews.length };
+        }
+      }
+      
+      if (newReviewsNeeded > 10) {
+        console.log(`🎯 ROBUST TRIPADVISOR SYNC: Starting smart pull for ${smartDepth} reviews (${newReviewsNeeded} new needed)`);
         
         const fullTaskData = [{
-          ...(tripadvisorUrl ? 
-            { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
-            { keyword: businessName }
-          ),
+          url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl),
           location_name: location,
           language_name: "English",
-          depth: fullDepth,
+          depth: smartDepth,
           sort_by: "most_recent",
           tag: `robust_ta_full_${businessId}`,
         }];
@@ -1346,12 +1384,12 @@ export class DataForSEOService {
         });
         
         // STEP 4: Wait for full task to complete
-        const fullTask = await this.waitForTask(fullTaskId, 600, 'tripadvisor'); // 10 min timeout for full pull
+        const fullTask = await this.waitForTask(fullTaskId, 600, 'tripadvisor'); // 10 min timeout for smart pull
         const fullResult = fullTask.result?.[0];
         
         if (fullResult?.items) {
           const reviews = fullResult.items;
-          console.log(`📥 ROBUST TRIPADVISOR SYNC: Processing ${reviews.length} reviews`);
+          console.log(`📥 ROBUST TRIPADVISOR SYNC: Processing ${reviews.length} reviews (smart depth: ${smartDepth})`);
           
           // Process reviews with corrected field mappings
           const processedReviews = reviews
