@@ -1032,6 +1032,43 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Review sync status - Get sync job status with available vs imported counts for dashboard updates
+  app.get('/api/businesses/:businessId/review-sync-status', async (req, res) => {
+    try {
+      const syncJobs = await storage.getReviewSyncJobsByBusiness(req.params.businessId);
+      
+      // Group by source and get latest/most relevant sync job for each source
+      const statusBySource: Record<string, any> = {};
+      
+      for (const job of syncJobs) {
+        const existingJob = statusBySource[job.source];
+        
+        // Use the most recent job, or prefer running/completed jobs over failed ones
+        if (!existingJob || 
+            job.updatedAt > existingJob.updatedAt ||
+            (job.status === 'running' && existingJob.status !== 'running') ||
+            (job.status === 'completed' && existingJob.status === 'failed')) {
+          statusBySource[job.source] = {
+            status: job.status,
+            reviewsFound: job.reviewsFound || 0,
+            reviewsImported: job.reviewsImported || 0,
+            startedAt: job.startedAt,
+            completedAt: job.completedAt,
+            errorMessage: job.errorMessage,
+            lastUpdated: job.updatedAt
+          };
+        }
+      }
+      
+      res.json({
+        syncStatus: statusBySource,
+        lastRefresh: new Date()
+      });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  });
+
   // Lightweight sync - Quick dashboard update with count + 10 recent reviews
   app.post('/api/businesses/:businessId/sync-reviews/lightweight', async (req, res) => {
     try {

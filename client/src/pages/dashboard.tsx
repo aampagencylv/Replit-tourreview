@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { 
   Star, TrendingUp, Users, Video, MessageSquare, ExternalLink, 
-  BarChart3, Eye, Calendar, Globe, Clock
+  BarChart3, Eye, Calendar, Globe, Clock, Loader2
 } from "lucide-react";
 import { Link } from "wouter";
 import { BusinessSelector } from "@/components/BusinessSelector";
@@ -36,8 +36,39 @@ export default function Dashboard({ businessId }: DashboardProps) {
     enabled: !!businessId
   });
   
+  // Fetch sync status for available vs imported review counts
+  const { data: syncStatusData } = useQuery<{
+    syncStatus: Record<string, {
+      status: string;
+      reviewsFound: number;
+      reviewsImported: number;
+      startedAt?: string;
+      completedAt?: string;
+      errorMessage?: string;
+      lastUpdated: string;
+    }>;
+    lastRefresh: string;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'review-sync-status'],
+    enabled: !!businessId,
+    refetchInterval: 10000, // Refresh every 10 seconds for real-time updates
+  });
+  
   const externalReviews = externalReviewsData?.reviews || [];
   const totalExternalReviews = externalReviewsData?.totalCount || 0;
+  
+  // Calculate available vs imported counts from sync status
+  const googleSyncStatus = syncStatusData?.syncStatus?.google;
+  const tripadvisorSyncStatus = syncStatusData?.syncStatus?.tripadvisor;
+  
+  const googleAvailable = googleSyncStatus?.reviewsFound || 0;
+  const tripadvisorAvailable = tripadvisorSyncStatus?.reviewsFound || 0;
+  const totalAvailable = googleAvailable + tripadvisorAvailable;
+  
+  // Check if any sync is currently running
+  const isSyncing = Object.values(syncStatusData?.syncStatus || {}).some(
+    status => status.status === 'running' || status.status === 'pending'
+  );
 
   // Calculate comprehensive stats
   const totalTestimonials = testimonials.length;
@@ -93,14 +124,44 @@ export default function Dashboard({ businessId }: DashboardProps) {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
           <Card data-testid="card-total-reviews">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Total Reviews</CardTitle>
-              <Star className="h-4 w-4 text-muted-foreground" />
+              <CardTitle className="text-sm font-medium">Review Status</CardTitle>
+              {isSyncing ? (
+                <Loader2 className="h-4 w-4 text-blue-500 animate-spin" data-testid="sync-spinner" />
+              ) : (
+                <Star className="h-4 w-4 text-muted-foreground" />
+              )}
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold" data-testid="text-total-reviews">{totalExternalReviews}</div>
-              <p className="text-xs text-muted-foreground">
-                {googleReviews.length} Google • {tripadvisorReviews.length} TripAdvisor
-              </p>
+              <div className="flex items-center gap-3 mb-2">
+                <div>
+                  <div className="text-2xl font-bold" data-testid="text-total-reviews">{totalExternalReviews}</div>
+                  <div className="text-xs text-muted-foreground">Imported</div>
+                </div>
+                {totalAvailable > 0 && (
+                  <div className="text-muted-foreground">•</div>
+                )}
+                {totalAvailable > 0 && (
+                  <div>
+                    <div className="text-lg font-semibold text-blue-600" data-testid="text-available-reviews">{totalAvailable}</div>
+                    <div className="text-xs text-muted-foreground">Available</div>
+                  </div>
+                )}
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs text-muted-foreground">
+                  {googleReviews.length} Google • {tripadvisorReviews.length} TripAdvisor
+                </p>
+                {(googleAvailable > 0 || tripadvisorAvailable > 0) && (
+                  <p className="text-xs text-blue-600">
+                    {googleAvailable > 0 && `${googleAvailable} Google`}
+                    {googleAvailable > 0 && tripadvisorAvailable > 0 && ' • '}
+                    {tripadvisorAvailable > 0 && `${tripadvisorAvailable} TripAdvisor`} available
+                  </p>
+                )}
+                {isSyncing && (
+                  <p className="text-xs text-blue-600 font-medium" data-testid="sync-status">Currently syncing...</p>
+                )}
+              </div>
             </CardContent>
           </Card>
 

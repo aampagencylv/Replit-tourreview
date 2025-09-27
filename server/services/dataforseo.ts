@@ -1102,12 +1102,16 @@ export class DataForSEOService {
       
       console.log(`📊 TRIPADVISOR CHUNKED: ${totalReviews} total reviews found, starting ${roundedChunkSize}-review chunks`);
       
+      // 🚀 IMMEDIATE DASHBOARD UPDATE: Update reviewsFound as soon as probe completes
+      const { storage } = await import('../storage');
+      await storage.updateReviewSyncJob(syncJob.id, {
+        reviewsFound: totalReviews,
+      });
+      console.log(`⚡ IMMEDIATE UPDATE: Dashboard now shows ${totalReviews} total available TripAdvisor reviews`);
+      
       // Create first chunk task
       const chunkTaskData = [{
-        ...(metadata.tripadvisorUrl ? 
-          { url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl) } : 
-          { keyword: metadata.businessName }
-        ),
+        url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl),
         location_name: metadata.location,
         language_name: "English", 
         depth: roundedChunkSize,
@@ -1125,7 +1129,6 @@ export class DataForSEOService {
       const chunkTaskId = taskResponse.tasks[0].id;
       
       // FIXED: Update sync job with chunked tracking AND record chunk task mapping
-      const { storage } = await import('../storage');
       await storage.updateReviewSyncJob(syncJob.id, {
         dataforSeoTaskId: chunkTaskId, // Track current chunk task
         metadata: JSON.stringify({
@@ -1312,6 +1315,12 @@ export class DataForSEOService {
       // Extract total reviews count
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
       console.log(`📊 ROBUST TRIPADVISOR SYNC: Probe found ${totalReviews} total reviews`);
+      
+      // 🚀 IMMEDIATE DASHBOARD UPDATE: Update reviewsFound as soon as probe completes
+      await storage.updateReviewSyncJob(job.id, {
+        reviewsFound: totalReviews,
+      });
+      console.log(`⚡ IMMEDIATE UPDATE: Dashboard now shows ${totalReviews} total available TripAdvisor reviews`);
       
       // STEP 3: Calculate smart depth - only pull NEW reviews we don't have
       const existingReviews = await storage.getExternalReviewsBySource(businessId, 'tripadvisor');
