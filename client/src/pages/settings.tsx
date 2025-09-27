@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { 
   X, Plus, ArrowLeft, Bell, Settings, Globe, CheckCircle, AlertCircle, 
-  ExternalLink, Zap, Database, Shield, Webhook
+  ExternalLink, Zap, Database, Shield, Webhook, Search, MapPin
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from "wouter";
@@ -494,12 +494,12 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
           </CardContent>
         </Card>
 
-        {/* DataForSEO Integration */}
-        <Card data-testid="card-dataforseo-integration">
+        {/* Google Reviews */}
+        <Card data-testid="card-google-reviews">
           <CardHeader>
             <CardTitle className="flex items-center">
-              <Database className="mr-2 h-5 w-5" />
-              DataForSEO Integration
+              <Search className="mr-2 h-5 w-5" />
+              Google Reviews
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -507,9 +507,9 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
               <div className="flex items-center space-x-3">
                 <div className="w-3 h-3 rounded-full bg-green-500" />
                 <div>
-                  <div className="font-medium">DataForSEO Connected</div>
+                  <div className="font-medium">Google Integration Active</div>
                   <div className="text-sm text-muted-foreground">
-                    Automatically imports reviews from Google and TripAdvisor
+                    Automatically imports reviews from Google
                   </div>
                   {business.lastSyncDate && (
                     <div className="text-xs text-muted-foreground mt-1">
@@ -521,17 +521,54 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
               <Badge variant="secondary">Active</Badge>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="space-y-2">
+              <Label>Google Reviews</Label>
+              <div className="text-2xl font-bold">{business.googleReviewCount || 0}</div>
+              <p className="text-sm text-muted-foreground">Total available reviews</p>
+            </div>
+
+            {business.placeId && (
               <div className="space-y-2">
-                <Label>Google Reviews</Label>
-                <div className="text-2xl font-bold">{business.googleReviewCount || 0}</div>
-                <p className="text-sm text-muted-foreground">Total available reviews</p>
+                <Label>Google Place ID</Label>
+                <div className="font-mono text-sm bg-muted p-2 rounded">
+                  {business.placeId}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Used for enhanced Google integration
+                </p>
               </div>
-              <div className="space-y-2">
-                <Label>TripAdvisor Reviews</Label>
-                <div className="text-2xl font-bold">{business.tripadvisorReviewCount || 0}</div>
-                <p className="text-sm text-muted-foreground">Total available reviews</p>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* TripAdvisor Reviews */}
+        <Card data-testid="card-tripadvisor-reviews">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <MapPin className="mr-2 h-5 w-5" />
+              TripAdvisor Reviews
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="flex items-center justify-between p-4 border rounded-lg">
+              <div className="flex items-center space-x-3">
+                <div className={`w-3 h-3 rounded-full ${business.tripadvisorReviewUrl ? 'bg-green-500' : 'bg-gray-400'}`} />
+                <div>
+                  <div className="font-medium">
+                    {business.tripadvisorReviewUrl ? 'TripAdvisor Integration Active' : 'TripAdvisor Not Configured'}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    Automatically imports reviews from TripAdvisor
+                  </div>
+                </div>
               </div>
+              {business.tripadvisorReviewUrl && <Badge variant="secondary">Active</Badge>}
+            </div>
+
+            <div className="space-y-2">
+              <Label>TripAdvisor Reviews</Label>
+              <div className="text-2xl font-bold">{business.tripadvisorReviewCount || 0}</div>
+              <p className="text-sm text-muted-foreground">Total available reviews</p>
             </div>
 
             <div className="space-y-2">
@@ -556,18 +593,6 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
                 Your TripAdvisor review collection link
               </p>
             </div>
-
-            {business.placeId && (
-              <div className="space-y-2">
-                <Label>Google Place ID</Label>
-                <div className="font-mono text-sm bg-muted p-2 rounded">
-                  {business.placeId}
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  Used for enhanced Google integration
-                </p>
-              </div>
-            )}
           </CardContent>
         </Card>
 
