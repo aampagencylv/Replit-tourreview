@@ -67,16 +67,16 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
       // Remove internal flags before sending to API
       const { _autoSyncTripAdvisor, ...businessUpdates } = updates;
       const response = await apiRequest("PATCH", `/api/businesses/${businessId}`, businessUpdates);
-      return { data: await response.json(), shouldAutoSync: _autoSyncTripAdvisor };
+      return { data: await response.json(), shouldAutoSync: _autoSyncTripAdvisor, tripadvisorUrl: businessUpdates.tripadvisorReviewUrl };
     },
     onSuccess: (result) => {
-      if (result.shouldAutoSync) {
+      if (result.shouldAutoSync && result.tripadvisorUrl) {
         toast({
           title: "TripAdvisor URL saved!",
           description: "Starting automatic review sync...",
         });
-        // Automatically trigger TripAdvisor review sync
-        triggerTripAdvisorSyncMutation.mutate();
+        // Automatically trigger TripAdvisor review sync with the known URL
+        triggerTripAdvisorSyncMutation.mutate(result.tripadvisorUrl);
       } else {
         toast({
           title: "Settings updated!",
@@ -157,9 +157,9 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
   const setPlaceIdMutation = useMutation({
     mutationFn: async (placeId: string) => {
       const response = await apiRequest('PATCH', `/api/businesses/${businessId}`, { placeId });
-      return response.json();
+      return { data: await response.json(), placeId };
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       toast({
         title: 'Success!',
         description: 'Google Place ID set successfully. Starting automatic review sync...',
@@ -168,8 +168,8 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
       setSearchResults([]);
       setBusinessSearchQuery('');
       
-      // Automatically trigger Google review sync
-      triggerGoogleSyncMutation.mutate();
+      // Automatically trigger Google review sync with the known Place ID
+      triggerGoogleSyncMutation.mutate(result.placeId);
     },
     onError: (error: any) => {
       toast({
@@ -182,9 +182,8 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
 
   // Automatic Google review sync after Place ID is set
   const triggerGoogleSyncMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (placeId: string) => {
       // Use the working robust sync endpoint that requires place_id
-      const placeId = business?.placeId;
       if (!placeId) {
         throw new Error('Place ID is required for Google review sync');
       }
@@ -209,9 +208,8 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
 
   // Automatic TripAdvisor review sync after URL is set
   const triggerTripAdvisorSyncMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (tripadvisorUrl: string) => {
       // Use the working robust sync endpoint that requires tripadvisorUrl
-      const tripadvisorUrl = business?.tripadvisorReviewUrl;
       if (!tripadvisorUrl) {
         throw new Error('TripAdvisor URL is required for TripAdvisor review sync');
       }
