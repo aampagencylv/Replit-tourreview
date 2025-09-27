@@ -49,22 +49,45 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     queryKey: ['/api/businesses', businessId, 'testimonials'],
   });
 
-  const syncReviewsMutation = useMutation({
-    mutationFn: async (source: string) => {
-      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source });
+  // Google sync mutation using robust endpoint
+  const syncGoogleReviewsMutation = useMutation({
+    mutationFn: async (placeId: string) => {
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/google/sync-robust`, { place_id: placeId });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
       toast({
         title: 'Success',
-        description: 'Reviews synced successfully!',
+        description: 'Google reviews sync started successfully!',
       });
     },
     onError: () => {
       toast({
         title: 'Error',
-        description: 'Failed to sync reviews. Please try again.',
+        description: 'Failed to sync Google reviews. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // TripAdvisor sync mutation using robust endpoint
+  const syncTripAdvisorReviewsMutation = useMutation({
+    mutationFn: async (tripadvisorUrl: string) => {
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/tripadvisor/sync-robust`, { tripadvisorUrl });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+      toast({
+        title: 'Success',
+        description: 'TripAdvisor reviews sync started successfully!',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to sync TripAdvisor reviews. Please try again.',
         variant: 'destructive',
       });
     },
@@ -272,8 +295,18 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
         </div>
         <div className="flex gap-2">
           <Button
-            onClick={() => syncReviewsMutation.mutate('google')}
-            disabled={syncReviewsMutation.isPending}
+            onClick={() => {
+              if (business?.placeId) {
+                syncGoogleReviewsMutation.mutate(business.placeId);
+              } else {
+                toast({
+                  title: 'Error',
+                  description: 'Google Place ID not configured. Please add it in Settings.',
+                  variant: 'destructive',
+                });
+              }
+            }}
+            disabled={syncGoogleReviewsMutation.isPending || !business?.placeId}
             className="bg-blue-600 hover:bg-blue-700"
             data-testid="button-sync-google"
           >
@@ -281,8 +314,18 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             Sync Google
           </Button>
           <Button
-            onClick={() => syncReviewsMutation.mutate('tripadvisor')}
-            disabled={syncReviewsMutation.isPending}
+            onClick={() => {
+              if (business?.tripadvisorReviewUrl) {
+                syncTripAdvisorReviewsMutation.mutate(business.tripadvisorReviewUrl);
+              } else {
+                toast({
+                  title: 'Error',
+                  description: 'TripAdvisor URL not configured. Please add it in Settings.',
+                  variant: 'destructive',
+                });
+              }
+            }}
+            disabled={syncTripAdvisorReviewsMutation.isPending || !business?.tripadvisorReviewUrl}
             className="bg-green-600 hover:bg-green-700"
             data-testid="button-sync-tripadvisor"
           >
