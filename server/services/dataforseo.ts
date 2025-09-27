@@ -1344,8 +1344,8 @@ export class DataForSEOService {
         return { success: true, jobId: job.id, reviewsImported: 0 };
       }
       
-      // Calculate efficient depth - round to billing units (multiples of 10), but cap smartly
-      const smartDepth = Math.max(10, Math.min(Math.ceil(newReviewsNeeded / 10) * 10, 2000));
+      // Calculate efficient depth - round to billing units (multiples of 10), use DataForSEO max limit
+      const smartDepth = Math.max(10, Math.min(Math.ceil(newReviewsNeeded / 10) * 10, 4490));
       
       if (newReviewsNeeded <= 10) {
         // For small deltas (1-10), use probe results directly
