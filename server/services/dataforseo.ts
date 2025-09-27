@@ -170,9 +170,14 @@ export class DataForSEOService {
         if (statusCode === 20000) {
           this.log.info(`Task ${taskId} completed after ${attempt} attempts`);
           return task;
-        } else if (statusCode > 10000 && statusCode < 40000) {
-          // Still processing (20100 created, 40602 in queue, etc.)
-          this.log.debug(`Task ${taskId} status ${statusCode} (attempt ${attempt})`);
+        } else if (statusCode === 20100 || statusCode === 40601 || statusCode === 40602 || statusCode === 40401 || (statusCode > 10000 && statusCode < 40000)) {
+          // Still processing - valid processing states:
+          // 20100: created
+          // 40601: Task Handed (being processed)
+          // 40602: Task In Queue (waiting to be processed)
+          // 40401: Task Not Found (may be temporary during task processing)
+          // Other 10000-40000 range: various processing states
+          this.log.debug(`Task ${taskId} status ${statusCode} (attempt ${attempt}) - still processing`);
         } else {
           // Error status
           const errorMsg = task?.status_message || 'Unknown error';
