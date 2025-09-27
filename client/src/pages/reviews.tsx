@@ -12,7 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { 
   Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
   Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code,
-  ArrowLeft, Bell, Video, Reply, Settings, AlertCircle, CheckCircle, Link as LinkIcon
+  ArrowLeft, Bell, Video, Reply, Settings, AlertCircle, CheckCircle, Link as LinkIcon, Loader2
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from 'wouter';
@@ -48,6 +48,28 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
   const { data: testimonials = [] } = useQuery<any[]>({
     queryKey: ['/api/businesses', businessId, 'testimonials'],
   });
+
+  // Fetch sync status for real-time sync indicators
+  const { data: syncStatusData } = useQuery<{
+    syncStatus: Record<string, {
+      status: string;
+      reviewsFound: number;
+      reviewsImported: number;
+      startedAt?: string;
+      completedAt?: string;
+      errorMessage?: string;
+      lastUpdated: string;
+    }>;
+    lastRefresh: string;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'review-sync-status'],
+    enabled: !!businessId,
+    refetchInterval: 5000, // Refresh every 5 seconds for real-time updates
+  });
+  
+  // Check if syncs are currently running
+  const isGoogleSyncing = syncStatusData?.syncStatus?.google?.status === 'running' || syncStatusData?.syncStatus?.google?.status === 'pending';
+  const isTripAdvisorSyncing = syncStatusData?.syncStatus?.tripadvisor?.status === 'running' || syncStatusData?.syncStatus?.tripadvisor?.status === 'pending';
 
   // Google sync mutation using robust endpoint
   const syncGoogleReviewsMutation = useMutation({
@@ -281,6 +303,23 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             <BusinessSelector />
           </div>
         </div>
+        {/* Sync Status Indicators */}
+        {(isGoogleSyncing || isTripAdvisorSyncing) && (
+          <div className="flex flex-wrap gap-4 mt-4 text-sm">
+            {isGoogleSyncing && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded-lg">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span data-testid="google-sync-status">Currently syncing Google reviews...</span>
+              </div>
+            )}
+            {isTripAdvisorSyncing && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 rounded-lg">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span data-testid="tripadvisor-sync-status">Currently syncing TripAdvisor reviews...</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="container mx-auto px-4 py-8">

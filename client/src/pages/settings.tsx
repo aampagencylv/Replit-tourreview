@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { 
   X, Plus, ArrowLeft, Bell, Settings, Globe, CheckCircle, AlertCircle, 
-  ExternalLink, Zap, Database, Shield, Webhook, Search, MapPin
+  ExternalLink, Zap, Database, Shield, Webhook, Search, MapPin, Loader2
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from "wouter";
@@ -60,6 +60,28 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
   }>({
     queryKey: ['/api/businesses', businessId, 'google-status'],
   });
+
+  // Fetch sync status for real-time sync indicators
+  const { data: syncStatusData } = useQuery<{
+    syncStatus: Record<string, {
+      status: string;
+      reviewsFound: number;
+      reviewsImported: number;
+      startedAt?: string;
+      completedAt?: string;
+      errorMessage?: string;
+      lastUpdated: string;
+    }>;
+    lastRefresh: string;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'review-sync-status'],
+    enabled: !!businessId,
+    refetchInterval: 5000, // Refresh every 5 seconds for real-time updates
+  });
+  
+  // Check if syncs are currently running
+  const isGoogleSyncing = syncStatusData?.syncStatus?.google?.status === 'running' || syncStatusData?.syncStatus?.google?.status === 'pending';
+  const isTripAdvisorSyncing = syncStatusData?.syncStatus?.tripadvisor?.status === 'running' || syncStatusData?.syncStatus?.tripadvisor?.status === 'pending';
 
   // Update business mutation
   const updateBusinessMutation = useMutation({
@@ -448,6 +470,12 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
                       : 'Connect to enable review response functionality'
                     }
                   </div>
+                  {isGoogleSyncing && (
+                    <div className="flex items-center gap-2 mt-2 text-sm text-blue-600">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="font-medium" data-testid="google-sync-status">Currently syncing Google reviews...</span>
+                    </div>
+                  )}
                   {googleStatus?.connected && googleStatus.expiresAt && (
                     <div className="text-xs text-muted-foreground mt-1">
                       Access expires: {new Date(googleStatus.expiresAt).toLocaleDateString()}
@@ -632,6 +660,12 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
                   <div className="text-sm text-muted-foreground">
                     Automatically imports reviews from TripAdvisor
                   </div>
+                  {isTripAdvisorSyncing && (
+                    <div className="flex items-center gap-2 mt-2 text-sm text-blue-600">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="font-medium" data-testid="tripadvisor-sync-status">Currently syncing TripAdvisor reviews...</span>
+                    </div>
+                  )}
                 </div>
               </div>
               {business.tripadvisorReviewUrl && <Badge variant="secondary">Active</Badge>}
