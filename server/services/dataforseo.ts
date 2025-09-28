@@ -429,8 +429,8 @@ export class DataForSEOService {
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
       this.log.info(`Probe found ${totalReviews} total reviews`);
       
-      // STEP 3: Calculate full depth and run full pull (exactly like Python script)
-      const fullDepth = Math.min(totalReviews, 500); // Cap at 500 to avoid huge costs
+      // STEP 3: Calculate full depth and run full pull (use all available reviews)
+      const fullDepth = totalReviews; // Import all available reviews
       const roundedDepth = Math.ceil(fullDepth / 10) * 10; // Round up to billing unit (like Python)
       
       this.log.info(`Will pull ${roundedDepth} reviews (rounded for billing)`);
