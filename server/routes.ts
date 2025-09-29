@@ -1242,12 +1242,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
         let taskSource = '';
         
         if (source === 'google') {
-          // PROTECTED METHOD: This is the WORKING Google poke-and-pull system
-          // DO NOT replace with other methods like createGoogleReviewsTaskDataForSEOOfficial
-          // which have proven to cause regressions (1000-review fallbacks, incorrect counts)
-          console.log('🚀 Using PROTECTED working Google poke-and-pull system');
           const googleDepth = Math.ceil((business.googleReviewCount || 50) / 10) * 10; // Round up to nearest 10
           console.log(`📊 Using business.googleReviewCount: ${business.googleReviewCount}, depth: ${googleDepth}`);
+          
+          // AUTOMATIC FALLBACK: Use robust polling when webhooks aren't available (development mode)
+          if (!process.env.REPLIT_DOMAIN) {
+            console.log('🔄 REPLIT_DOMAIN not set - using robust polling method with generous timeouts');
+            
+            if (!placeId) {
+              throw new Error('Google Place ID is required for robust polling sync');
+            }
+            
+            // Launch robust sync asynchronously (don't block the request)
+            setImmediate(async () => {
+              try {
+                const result = await dataForSEOService.startRobustGoogleReviewsSync(
+                  req.params.businessId,
+                  placeId!
+                );
+                console.log(`✅ Robust Google sync completed: ${result.reviewsImported} reviews imported`);
+              } catch (error) {
+                console.error('❌ Robust Google sync failed:', error);
+                await storage.updateReviewSyncJob(syncJob.id, {
+                  status: 'failed',
+                  errorMessage: error instanceof Error ? error.message : 'Unknown error',
+                  completedAt: new Date()
+                });
+              }
+            });
+            
+            // Return immediately with jobId for tracking
+            return res.json({
+              success: true,
+              syncType: 'comprehensive',
+              source: 'google',
+              message: 'Robust polling sync started in background',
+              deliveryMethod: 'robust-polling',
+              estimatedDeliveryTime: `${Math.max(120, Math.ceil(googleDepth * 4 / 60))} minutes (generous timeout)`,
+              syncJobId: syncJob.id
+            });
+          }
+          
+          // WEBHOOK MODE (production with REPLIT_DOMAIN set)
+          console.log('🚀 Using PROTECTED working Google poke-and-pull system with webhooks');
           
           // VALIDATION: Ensure we're using the correct working method
           dataForSEOService.validateCriticalMethods(); // Double-check all critical methods
