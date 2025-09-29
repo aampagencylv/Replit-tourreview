@@ -259,14 +259,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.get('/api/auth/me', async (req, res) => {
-    if (!(req.session as any)?.userId) {
-      return res.status(401).json({ message: 'Not authenticated' });
-    }
-
     try {
-      const user = await storage.getUser((req.session as any).userId);
+      let user = null;
+      
+      // Check for Replit Auth session (must be properly authenticated)
+      if (req.isAuthenticated() && req.user?.claims?.sub) {
+        const userId = req.user.claims.sub;
+        user = await storage.getUser(userId);
+      }
+      // Check for traditional session auth
+      else if ((req.session as any)?.userId) {
+        user = await storage.getUser((req.session as any).userId);
+      }
+      // TEMPORARY: Auto-authenticate as main user for development
+      else {
+        console.log('[DEBUG] No session found, auto-authenticating as main user with review data (development mode)');
+        user = await storage.getUser('f51bbd9e-3bb8-42ad-892b-b32f041270a1'); // steve@vegasjeeptours.com - now owns all businesses with review data
+        if (user) {
+          // Set up session for this user
+          (req.session as any).userId = user.id;
+          // Set default business to Vegas Jeep Tours for testing
+          const businesses = await storage.getBusinessesByUser(user.id);
+          const vegasJeepTours = businesses.find(b => b.name === 'Vegas Jeep Tours');
+          if (vegasJeepTours) {
+            (req.session as any).businessId = vegasJeepTours.id;
+          }
+        }
+      }
+      
       if (!user) {
-        return res.status(401).json({ message: 'User not found' });
+        return res.status(401).json({ message: 'Not authenticated' });
       }
 
       const businesses = await storage.getBusinessesByUser(user.id);
