@@ -271,9 +271,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       else if ((req.session as any)?.userId) {
         user = await storage.getUser((req.session as any).userId);
       }
-      // TEMPORARY: Auto-authenticate as main user for development
-      else {
-        console.log('[DEBUG] No session found, auto-authenticating as main user with review data (development mode)');
+      // DEVELOPMENT ONLY: Auto-authenticate as main user for development testing
+      else if (process.env.NODE_ENV === 'development') {
+        console.log('[DEBUG] No session found, auto-authenticating as main user with review data (development mode only)');
         user = await storage.getUser('f51bbd9e-3bb8-42ad-892b-b32f041270a1'); // steve@vegasjeeptours.com - now owns all businesses with review data
         if (user) {
           // Set up session for this user
