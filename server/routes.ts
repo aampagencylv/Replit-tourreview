@@ -402,10 +402,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch('/api/businesses/:id', async (req, res) => {
+  app.patch('/api/businesses/:id', requireAuth, async (req, res) => {
     try {
       const businessId = req.params.id;
       const updates = req.body;
+      
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      const existingBusiness = await storage.getBusiness(businessId);
+      if (!existingBusiness) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+      if (existingBusiness.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized business update attempt for ${businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
+      }
       
       // Validate allowed fields for business updates  
       const allowedFields = ['name', 'email', 'serviceTypes', 'webhookUrl', 'googleReviewUrl', 'tripadvisorReviewUrl', 'ratingThreshold', 'ratingStyle', 'placeId', 'googleReviewCount', 'tripadvisorReviewCount', 'lastSyncDate', 'lastGoogleSyncCount', 'lastTripAdvisorSyncCount'];
@@ -462,9 +472,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Campaign routes
-  app.post('/api/campaigns', async (req, res) => {
+  app.post('/api/campaigns', requireAuth, async (req, res) => {
     try {
       const campaignData = insertCampaignSchema.parse(req.body);
+      
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      const business = await storage.getBusiness(campaignData.businessId);
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+      if (business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized campaign creation attempt for business ${campaignData.businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
+      }
       const campaign = await storage.createCampaign(campaignData);
       res.json(campaign);
     } catch (error: any) {
@@ -494,9 +514,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch('/api/campaigns/:id', async (req, res) => {
+  app.patch('/api/campaigns/:id', requireAuth, async (req, res) => {
     try {
       const updates = req.body;
+      
+      // CRITICAL SECURITY: Verify ownership via campaign's businessId (prevent IDOR)
+      const existingCampaign = await storage.getCampaign(req.params.id);
+      if (!existingCampaign) {
+        return res.status(404).json({ message: 'Campaign not found' });
+      }
+      const business = await storage.getBusiness(existingCampaign.businessId);
+      if (!business || business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized campaign update attempt for ${req.params.id} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this campaign' });
+      }
+      
       const campaign = await storage.updateCampaign(req.params.id, updates);
       if (!campaign) {
         return res.status(404).json({ message: 'Campaign not found' });
@@ -635,7 +667,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Generic video upload endpoint for atomic campaign creation
-  app.post('/api/upload/video', upload.single('video'), async (req, res) => {
+  app.post('/api/upload/video', requireAuth, upload.single('video'), async (req, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ message: 'Video file is required' });
@@ -693,8 +725,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Thank you video routes
-  app.post('/api/thank-you-videos', upload.single('video'), async (req, res) => {
+  app.post('/api/thank-you-videos', requireAuth, upload.single('video'), async (req, res) => {
     try {
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      const business = await storage.getBusiness(req.body.businessId);
+      if (!business) {
+        return res.status(404).json({ message: 'Business not found' });
+      }
+      if (business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized thank-you video creation for business ${req.body.businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
+      }
+      
       if (!req.file) {
         return res.status(400).json({ message: 'Video file is required' });
       }
@@ -724,8 +766,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/thank-you-videos/:id', async (req, res) => {
+  app.delete('/api/thank-you-videos/:id', requireAuth, async (req, res) => {
     try {
+      // CRITICAL SECURITY: Verify ownership via video's businessId (prevent IDOR)
+      const video = await storage.getThankYouVideo(req.params.id);
+      if (!video) {
+        return res.status(404).json({ message: 'Video not found' });
+      }
+      const business = await storage.getBusiness(video.businessId);
+      if (!business || business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized video deletion attempt for ${req.params.id} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this video' });
+      }
+      
       const deleted = await storage.deleteThankYouVideo(req.params.id);
       if (!deleted) {
         return res.status(404).json({ message: 'Video not found' });
@@ -787,8 +840,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Logo upload for campaigns
-  app.post('/api/campaigns/:id/logo', imageUpload.single('logo'), async (req, res) => {
+  app.post('/api/campaigns/:id/logo', requireAuth, imageUpload.single('logo'), async (req, res) => {
     try {
+      // CRITICAL SECURITY: Verify ownership via campaign's businessId (prevent IDOR)
+      const existingCampaign = await storage.getCampaign(req.params.id);
+      if (!existingCampaign) {
+        return res.status(404).json({ message: 'Campaign not found' });
+      }
+      const business = await storage.getBusiness(existingCampaign.businessId);
+      if (!business || business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized logo upload attempt for campaign ${req.params.id} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this campaign' });
+      }
+      
       if (!req.file) {
         return res.status(400).json({ message: 'Logo file is required' });
       }
@@ -1092,13 +1156,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Lightweight sync - Quick dashboard update with count + 10 recent reviews
-  app.post('/api/businesses/:businessId/sync-reviews/lightweight', async (req, res) => {
+  app.post('/api/businesses/:businessId/sync-reviews/lightweight', requireAuth, async (req, res) => {
     try {
       const { source } = req.body;
       const business = await storage.getBusiness(req.params.businessId);
       
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      if (business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized sync attempt for business ${req.params.businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
       }
 
       console.log(`Starting lightweight sync for ${business.name} - getting review count + 10 recent reviews`);
@@ -1183,7 +1253,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Comprehensive sync - Background processing for all reviews
-  app.post('/api/businesses/:businessId/sync-reviews/comprehensive', async (req, res) => {
+  app.post('/api/businesses/:businessId/sync-reviews/comprehensive', requireAuth, async (req, res) => {
     try {
       console.log('Comprehensive sync request body:', JSON.stringify(req.body, null, 2));
       const { source } = req.body;
@@ -1203,6 +1273,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      if (business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized sync attempt for business ${req.params.businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
       }
 
       // Create sync job for tracking progress
@@ -1370,11 +1446,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // DAILY MAINTENANCE: Light polling for new reviews (1 billing unit)
-  app.post('/api/businesses/:businessId/sync-reviews/daily', async (req, res) => {
+  app.post('/api/businesses/:businessId/sync-reviews/daily', requireAuth, async (req, res) => {
     try {
       const business = await storage.getBusiness(req.params.businessId);
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      if (business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized sync attempt for business ${req.params.businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
       }
 
       console.log(`📅 DAILY MAINTENANCE: Checking for new reviews - ${business.name}`);
@@ -1433,7 +1515,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Legacy endpoint - defaults to lightweight sync
-  app.post('/api/businesses/:businessId/sync-reviews', async (req, res) => {
+  app.post('/api/businesses/:businessId/sync-reviews', requireAuth, async (req, res) => {
     try {
       console.log(`Legacy sync endpoint called - redirecting to lightweight sync`);
       req.url = `/api/businesses/${req.params.businessId}/sync-reviews/lightweight`;
@@ -1444,6 +1526,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       if (!business) {
         return res.status(404).json({ message: 'Business not found' });
+      }
+
+      // CRITICAL SECURITY: Verify business ownership (prevent IDOR)
+      if (business.userId !== (req as any).session?.userId) {
+        console.log(`🛡️ SECURITY: Unauthorized sync attempt for business ${req.params.businessId} by user ${(req as any).session?.userId}`);
+        return res.status(403).json({ message: 'Unauthorized: You do not own this business' });
       }
 
       const placeId = business.googleReviewUrl ? 
