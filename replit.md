@@ -127,7 +127,19 @@ Preferred communication style: Simple, everyday language.
   - Automatically scales: 100 reviews → 2h, 2,000 reviews → 2.2h, 5,000 reviews → 5.5h
 - **Automatic Fallback System**: Comprehensive sync now auto-detects development mode (no REPLIT_DOMAIN) and uses robust polling
 - **Successful Import Test**: Vegas Jeep Tours - 209 Google reviews imported successfully with real reviewer names
-- **Security Hardening**: Added `requireAuth` middleware to all sync endpoints (comprehensive, lightweight, daily, legacy)
 - **Database Deduplication**: Confirmed unique constraint exists on (businessId, source, sourceReviewId) preventing duplicates
 - **Webhook Security**: Verified DATAFORSEO_WEBHOOK_SECRET validation on all webhook endpoints
 - **Production Ready**: Architect-validated simplified approach is more maintainable and less breakable than complex polling
+
+### September 29, 2025 - Comprehensive Security Hardening & IDOR Protection
+- **Complete IDOR Vulnerability Elimination**: Conducted exhaustive security audit and fixed ALL insecure direct object references
+- **Review Sync Endpoints Protection** (4 routes): Added `requireAuth` + business ownership verification to comprehensive, lightweight, daily, and legacy sync endpoints
+- **Business Route Security** (1 route): PATCH /api/businesses/:id now requires auth + verifies business.userId matches session.userId
+- **Campaign Route Security** (3 routes): POST/PATCH /api/campaigns and POST /api/campaigns/:id/logo require auth + verify ownership via businessId
+- **Video Upload Security** (3 routes): 
+  - POST /api/upload/video: Added requireAuth for generic uploads
+  - POST /api/thank-you-videos: Added requireAuth + business ownership verification
+  - DELETE /api/thank-you-videos/:id: Added requireAuth + ownership verification via video's businessId
+- **Intentional Public Endpoints**: POST /api/testimonials routes remain public for customer submissions
+- **Security Logging**: All unauthorized access attempts logged with user/business IDs for monitoring
+- **Architect Validated**: Passed comprehensive security review - system confirmed production-ready with no remaining IDOR vulnerabilities
