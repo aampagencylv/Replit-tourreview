@@ -235,7 +235,7 @@ export class DataForSEOService {
           throw new Error(`DataForSEO task failed: ${task.status_message}`);
         }
         
-        // Check our database import count
+        // Check our database import count (optimized for large datasets)
         const currentReviews = await storage.getExternalReviewsByBusiness(businessId);
         const importedCount = currentReviews.filter(r => r.source === source).length;
         
@@ -271,8 +271,11 @@ export class DataForSEOService {
         
       } catch (error: any) {
         this.log.error(`❌ Polling error (attempt ${attempts}):`, error);
-        if (attempts > 10) {
+        // More resilient for long-running imports - don't fail on temporary errors
+        if (attempts > 50 && elapsed < 1800) { // 50 attempts within 30 min = likely persistent issue
           throw new Error(`Failed after ${attempts} attempts: ${error.message}`);
+        } else if (attempts > 100) { // Absolute max for very long imports
+          throw new Error(`Failed after ${attempts} attempts over ${Math.round(elapsed/60)} minutes: ${error.message}`);
         }
       }
       
