@@ -206,133 +206,6 @@ export class DataForSEOService {
     }
   }
 
-  // COMPLETION-BASED: Wait for import to complete by polling database count vs expected count (no timeouts!)
-  private async waitForImportCompletion(taskId: string, businessId: string, source: string, expectedCount: number): Promise<any> {
-    const startTime = Date.now();
-    const { storage } = await import('../storage');
-    let attempts = 0;
-    
-    this.log.info(`🎯 Starting completion-based polling: expecting ${expectedCount} ${source} reviews for business ${businessId}`);
-    
-    while (true) {
-      attempts++;
-      const elapsed = Math.round((Date.now() - startTime) / 1000);
-      
-      try {
-        // Check DataForSEO task status
-        const endpoint = source === 'google' ? 'google/reviews' : 'tripadvisor/reviews';
-        const taskResponse = await this.makeRequest(`business_data/${endpoint}/task_get/${taskId}`);
-        const task = taskResponse?.tasks?.[0];
-        
-        if (!task) {
-          throw new Error('Task not found');
-        }
-        
-        this.log.debug(`Attempt ${attempts} (${elapsed}s): Task status = ${task.status_message}`);
-        
-        // Check if task failed
-        if (task.status_message === 'Task Failed') {
-          throw new Error(`DataForSEO task failed: ${task.status_message}`);
-        }
-        
-        // Check our database import count (optimized for large datasets)
-        const currentReviews = await storage.getExternalReviewsByBusiness(businessId);
-        const importedCount = currentReviews.filter(r => r.source === source).length;
-        
-        this.log.debug(`📊 Database check: ${importedCount}/${expectedCount} ${source} reviews imported`);
-        
-        // SUCCESS: We've imported all expected reviews!
-        if (importedCount >= expectedCount) {
-          this.log.info(`🎉 Import complete! ${importedCount}/${expectedCount} ${source} reviews imported in ${elapsed}s`);
-          return task;
-        }
-        
-        // If DataForSEO task is completed, process its results
-        if (task.status_message === 'Task Completed' && task.result?.[0]?.items) {
-          this.log.info(`📥 DataForSEO task completed, processing ${task.result[0].items.length} reviews...`);
-          const processedCount = await this.processTaskResults(task, businessId, source);
-          
-          // Check count again after processing
-          const updatedReviews = await storage.getExternalReviewsByBusiness(businessId);
-          const finalCount = updatedReviews.filter(r => r.source === source).length;
-          
-          if (finalCount >= expectedCount) {
-            this.log.info(`🎉 Import complete after processing! ${finalCount}/${expectedCount} ${source} reviews`);
-            return task;
-          }
-          
-          this.log.info(`📊 Processed ${processedCount} reviews, now have ${finalCount}/${expectedCount} total`);
-        }
-        
-        // Safety valve: If we've been trying for a very long time, log warning but continue
-        if (elapsed > 3600) { // 1 hour
-          this.log.warn(`⏰ Import has been running for ${Math.round(elapsed/60)} minutes. Still waiting for completion...`);
-        }
-        
-      } catch (error: any) {
-        this.log.error(`❌ Polling error (attempt ${attempts}):`, error);
-        // More resilient for long-running imports - don't fail on temporary errors
-        if (attempts > 50 && elapsed < 1800) { // 50 attempts within 30 min = likely persistent issue
-          throw new Error(`Failed after ${attempts} attempts: ${error.message}`);
-        } else if (attempts > 100) { // Absolute max for very long imports
-          throw new Error(`Failed after ${attempts} attempts over ${Math.round(elapsed/60)} minutes: ${error.message}`);
-        }
-      }
-      
-      // Wait before next poll (exponential backoff with max)
-      const delay = Math.min(30000, 5000 + (attempts * 1000)); // 5s to 30s max
-      this.log.debug(`⏳ Waiting ${Math.round(delay/1000)}s before next check...`);
-      await new Promise(resolve => setTimeout(resolve, delay));
-    }
-  }
-
-  // Helper method to process DataForSEO task results and save to database
-  private async processTaskResults(task: any, businessId: string, source: string): Promise<number> {
-    const { storage } = await import('../storage');
-    const reviews = task.result?.[0]?.items || [];
-    const existingReviewIds = new Set();
-    
-    // Get existing reviews to avoid duplicates
-    const existingReviews = await storage.getExternalReviewsByBusiness(businessId);
-    existingReviews.forEach(review => {
-      if (review.source === source) {
-        existingReviewIds.add(review.sourceReviewId);
-      }
-    });
-    
-    let newReviewsCount = 0;
-    this.log.info(`📥 Processing ${reviews.length} reviews from DataForSEO task, ${existingReviewIds.size} already exist`);
-    
-    for (const review of reviews) {
-      const reviewId = review.review_id || review.reviewId;
-      if (!reviewId || existingReviewIds.has(reviewId)) {
-        continue; // Skip duplicates
-      }
-      
-      try {
-        await storage.createExternalReview({
-          businessId,
-          source,
-          sourceReviewId: reviewId,
-          reviewerName: review.profile_name || 'Anonymous',
-          reviewerAvatar: review.profile_image_url || null,
-          rating: review.rating?.value || 0,
-          reviewText: review.review_text || '',
-          reviewDate: new Date(review.timestamp || Date.now()),
-          sourceUrl: review.review_url || null,
-        });
-        
-        existingReviewIds.add(reviewId);
-        newReviewsCount++;
-      } catch (error) {
-        this.log.warn(`⚠️ Failed to save review ${reviewId}:`, error);
-      }
-    }
-    
-    this.log.info(`✅ Processed ${newReviewsCount} new reviews from DataForSEO task`);
-    return newReviewsCount;
-  }
-
   // Get location string for DataForSEO from place_id
   private async getLocationFromPlaceId(placeId: string): Promise<string> {
     try {
@@ -478,12 +351,13 @@ export class DataForSEOService {
       const fullTaskId = fullResponse.tasks[0].id;
       this.log.debug(`Full pull task created: ${fullTaskId}`);
 
-      // Use completion-based approach (no arbitrary timeouts!)
+      // Use generous dynamic timeout that scales with review count
       const expectedReviews = probeTask.result?.[0]?.items_count || probeTask.result?.[0]?.reviews_count || probeTask.result?.[0]?.total_count || 0;
-      this.log.info(`🎯 Expected ${expectedReviews} reviews from probe, using completion-based polling`);
+      const generousTimeout = Math.max(7200, expectedReviews * 4); // At least 2 hours, +4 sec per review
+      this.log.info(`Expected ${expectedReviews} reviews, using generous timeout: ${generousTimeout}s (${Math.round(generousTimeout/60)} min)`);
       
-      // Wait for completion based on actual database import count
-      const fullTask = await this.waitForImportCompletion(fullTaskId, businessId, config.source, expectedReviews);
+      // Wait for task to complete with generous timeout
+      const fullTask = await this.waitForTask(fullTaskId, generousTimeout, config.source);
       // TODO: Process full results and return count
 
       console.log(`🎉 PROBE+FULL COMPLETE: ${config.source} workflow finished`);
@@ -585,30 +459,73 @@ export class DataForSEOService {
       const fullPullTaskId = fullPullResponse.tasks[0].id;
       this.log.debug(`Full-pull task created: ${fullPullTaskId}`);
       
-      // STEP 4: Wait for completion based on actual database import count (no arbitrary timeouts)
+      // STEP 4: Use generous dynamic timeout that scales with review count
       const expectedReviews = probeResult?.items_count || probeResult?.reviews_count || probeResult?.total_count || 0;
-      this.log.info(`Expected ${expectedReviews} reviews to be imported, using completion-based polling`);
+      const generousTimeout = Math.max(7200, expectedReviews * 4); // At least 2 hours, +4 sec per review
+      this.log.info(`Expected ${expectedReviews} reviews, using generous timeout: ${generousTimeout}s (${Math.round(generousTimeout/60)} min)`);
       
-      // STEP 5: Wait for import completion - the completion polling handles all processing automatically!
-      await this.waitForImportCompletion(fullPullTaskId, businessId, 'google', expectedReviews);
+      // STEP 5: Wait for DataForSEO task to complete with generous timeout
+      const fullPullTask = await this.waitForTask(fullPullTaskId, generousTimeout);
+      const fullPullResult = fullPullTask.result?.[0];
       
-      // Get final count from database after completion
-      const finalReviews = await storage.getExternalReviewsByBusiness(businessId);
-      const finalCount = finalReviews.filter(r => r.source === 'google').length;
+      if (!fullPullResult?.items) {
+        throw new Error('Full-pull task completed but returned no reviews');
+      }
+      
+      // STEP 6: Process and save reviews with deduplication
+      const reviews = fullPullResult.items;
+      const existingReviewIds = new Set();
+      
+      // Get existing reviews to avoid duplicates
+      const existingReviews = await storage.getExternalReviewsByBusiness(businessId);
+      existingReviews.forEach(review => {
+        if (review.source === 'google') {
+          existingReviewIds.add(review.sourceReviewId);
+        }
+      });
+      
+      let newReviewsCount = 0;
+      this.log.info(`Processing ${reviews.length} reviews, ${existingReviewIds.size} already exist`);
+      
+      for (const review of reviews) {
+        const reviewId = review.review_id || review.reviewId;
+        if (!reviewId || existingReviewIds.has(reviewId)) {
+          continue; // Skip duplicates
+        }
+        
+        try {
+          await storage.createExternalReview({
+            businessId,
+            source: 'google',
+            sourceReviewId: reviewId,
+            reviewerName: review.profile_name || 'Anonymous',
+            reviewerAvatar: review.profile_image_url || null,
+            rating: review.rating?.value || 0,
+            reviewText: review.review_text || '',
+            reviewDate: new Date(review.timestamp || Date.now()),
+            sourceUrl: review.review_url || null,
+          });
+          
+          existingReviewIds.add(reviewId);
+          newReviewsCount++;
+        } catch (error) {
+          this.log.warn(`Failed to save review ${reviewId}:`, error);
+        }
+      }
       
       // Update final job status
       await storage.updateReviewSyncJob(job.id, {
         status: 'completed',
-        reviewsFound: expectedReviews,
-        reviewsImported: finalCount,
+        reviewsFound: reviews.length,
+        reviewsImported: newReviewsCount,
         completedAt: new Date(),
       });
       
-      this.log.info(`🎉 Robust Google sync complete: Job ${job.id} - ${finalCount} reviews imported`);
+      this.log.info(`🎉 Robust Google sync complete: Job ${job.id} - ${newReviewsCount} new reviews imported`);
       return { 
         success: true, 
         jobId: job.id, 
-        reviewsImported: finalCount 
+        reviewsImported: newReviewsCount 
       };
       
     } catch (error: any) {
