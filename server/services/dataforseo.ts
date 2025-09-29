@@ -351,8 +351,8 @@ export class DataForSEOService {
       const fullTaskId = fullResponse.tasks[0].id;
       this.log.debug(`Full pull task created: ${fullTaskId}`);
 
-      // Wait for full task to complete
-      const fullTask = await this.waitForTask(fullTaskId, 900, config.source); // 15min for full pull
+      // Wait for full task to complete (increased for 16+ minute Google imports)
+      const fullTask = await this.waitForTask(fullTaskId, 1200, config.source); // 20min for full pull
       // TODO: Process full results and return count
 
       console.log(`🎉 PROBE+FULL COMPLETE: ${config.source} workflow finished`);
@@ -454,8 +454,8 @@ export class DataForSEOService {
       const fullPullTaskId = fullPullResponse.tasks[0].id;
       this.log.debug(`Full-pull task created: ${fullPullTaskId}`);
       
-      // STEP 4: Wait for full-pull to complete (robust polling with longer timeout)
-      const fullPullTask = await this.waitForTask(fullPullTaskId, 900); // 15 min timeout for full pull
+      // STEP 4: Wait for full-pull to complete (robust polling with longer timeout for 16+ minute Google imports)
+      const fullPullTask = await this.waitForTask(fullPullTaskId, 1200); // 20 min timeout for full pull
       const fullPullResult = fullPullTask.result?.[0];
       
       if (!fullPullResult?.items) {
