@@ -351,8 +351,13 @@ export class DataForSEOService {
       const fullTaskId = fullResponse.tasks[0].id;
       this.log.debug(`Full pull task created: ${fullTaskId}`);
 
-      // Wait for full task to complete (increased for 16+ minute Google imports)
-      const fullTask = await this.waitForTask(fullTaskId, 1200, config.source); // 20min for full pull
+      // Calculate dynamic timeout based on probe results (no hardcoded limits)
+      const reviewCount = probeTask.result?.[0]?.items_count || 100; // Use probe count or fallback
+      const dynamicTimeout = Math.max(1200, reviewCount * 3); // At least 20 min, plus 3 sec per review
+      this.log.info(`Dynamic timeout for ${reviewCount} reviews: ${dynamicTimeout}s (${Math.round(dynamicTimeout/60)} minutes)`);
+      
+      // Wait for full task to complete with dynamic timeout
+      const fullTask = await this.waitForTask(fullTaskId, dynamicTimeout, config.source);
       // TODO: Process full results and return count
 
       console.log(`🎉 PROBE+FULL COMPLETE: ${config.source} workflow finished`);
@@ -454,8 +459,12 @@ export class DataForSEOService {
       const fullPullTaskId = fullPullResponse.tasks[0].id;
       this.log.debug(`Full-pull task created: ${fullPullTaskId}`);
       
-      // STEP 4: Wait for full-pull to complete (robust polling with longer timeout for 16+ minute Google imports)
-      const fullPullTask = await this.waitForTask(fullPullTaskId, 1200); // 20 min timeout for full pull
+      // STEP 4: Calculate dynamic timeout based on probe results and wait for full-pull
+      const reviewCount = probeResult?.items_count || 100; // Use probe count or fallback  
+      const dynamicTimeout = Math.max(1200, reviewCount * 3); // At least 20 min, plus 3 sec per review
+      this.log.info(`Dynamic timeout for ${reviewCount} reviews: ${dynamicTimeout}s (${Math.round(dynamicTimeout/60)} minutes)`);
+      
+      const fullPullTask = await this.waitForTask(fullPullTaskId, dynamicTimeout);
       const fullPullResult = fullPullTask.result?.[0];
       
       if (!fullPullResult?.items) {
