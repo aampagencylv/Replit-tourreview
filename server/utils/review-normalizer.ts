@@ -119,7 +119,8 @@ export function normalizeReview(
                    normalizedRating >= 3 ? 'neutral' : 'negative';
 
   // Handle reviewer avatar
-  const reviewerAvatar = rawReview.profile_image_url || 
+  const reviewerAvatar = rawReview.user_profile?.image_url ||
+                        rawReview.profile_image_url || 
                         rawReview.reviewer_image?.url || 
                         null;
 
@@ -129,7 +130,7 @@ export function normalizeReview(
     businessId,
     source: source.toLowerCase(),
     sourceReviewId,
-    reviewerName: rawReview.profile_name || rawReview.reviewer_name || 'Anonymous',
+    reviewerName: rawReview.user_profile?.name || rawReview.profile_name || rawReview.reviewer_name || 'Anonymous',
     reviewerAvatar: reviewerAvatar && reviewerAvatar.startsWith('http') ? reviewerAvatar : null,
     rating: normalizedRating,
     reviewText: rawReview.review_text || '',

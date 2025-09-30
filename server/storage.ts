@@ -23,9 +23,12 @@ export interface IStorage {
   // User methods
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
+  getUserByExternalId(externalUserId: string, authProvider: string): Promise<User | undefined>;
   createUser(user: InsertUser & { passwordHash: string }): Promise<User>;
+  createOAuthUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User | undefined>;
   updateUserPassword(id: string, passwordHash: string): Promise<void>;
+  upsertUser(user: { id: string; email?: string | null; firstName?: string | null; lastName?: string | null; profileImageUrl?: string | null; }): Promise<User>;
   
   // Business methods
   getBusiness(id: string): Promise<Business | undefined>;
@@ -137,7 +140,20 @@ export class DatabaseStorage implements IStorage {
     return result[0];
   }
 
+  async getUserByExternalId(externalUserId: string, authProvider: string): Promise<User | undefined> {
+    const result = await this.db.select().from(users)
+      .where(and(eq(users.externalUserId, externalUserId), eq(users.authProvider, authProvider)))
+      .limit(1);
+    return result[0];
+  }
+
   async createUser(userData: InsertUser & { passwordHash: string }): Promise<User> {
+    const { password, ...userDataWithoutPassword } = userData as any;
+    const result = await this.db.insert(users).values(userDataWithoutPassword).returning();
+    return result[0];
+  }
+
+  async createOAuthUser(userData: InsertUser): Promise<User> {
     const { password, ...userDataWithoutPassword } = userData as any;
     const result = await this.db.insert(users).values(userDataWithoutPassword).returning();
     return result[0];
@@ -150,6 +166,42 @@ export class DatabaseStorage implements IStorage {
 
   async updateUserPassword(id: string, passwordHash: string): Promise<void> {
     await this.db.update(users).set({ passwordHash }).where(eq(users.id, id));
+  }
+
+  // Required by Replit Auth - upserts user based on external ID
+  async upsertUser(userData: { id: string; email?: string | null; firstName?: string | null; lastName?: string | null; profileImageUrl?: string | null; }): Promise<User> {
+    const result = await this.db
+      .insert(users)
+      .values({
+        id: userData.id,
+        email: userData.email,
+        firstName: userData.firstName,
+        lastName: userData.lastName,
+        profileImageUrl: userData.profileImageUrl,
+        authProvider: 'replit',
+        externalUserId: userData.id,
+        passwordHash: null, // OAuth users don't have passwords
+        isEmailVerified: true, // OAuth users are pre-verified
+        emailVerificationToken: null,
+        resetPasswordToken: null,
+        resetPasswordExpires: null,
+        lastLoginAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: users.id,
+        set: {
+          email: userData.email,
+          firstName: userData.firstName,
+          lastName: userData.lastName,
+          profileImageUrl: userData.profileImageUrl,
+          lastLoginAt: new Date(),
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return result[0];
   }
 
   // Business methods
@@ -483,8 +535,42 @@ export class DatabaseStorage implements IStorage {
   }
 
   async updateReviewSyncJob(id: string, updates: Partial<ReviewSyncJob>): Promise<ReviewSyncJob | undefined> {
-    const result = await this.db.update(reviewSyncJobs).set(updates).where(eq(reviewSyncJobs.id, id)).returning();
-    return result[0];
+    try {
+      const result = await this.db.update(reviewSyncJobs).set(updates).where(eq(reviewSyncJobs.id, id)).returning();
+      return result[0];
+    } catch (error: any) {
+      // Handle unique constraint violation on (source, dataforSeoTaskId)
+      if (error.code === '23505' && error.constraint === 'source_task_unique') {
+        console.log(`[INFO] DataForSEO task ID already exists, checking if it's the same job...`);
+        
+        // If we're trying to set a dataforSeoTaskId that already exists, 
+        // check if it's the same sync job or a different one
+        if (updates.dataforSeoTaskId) {
+          const existingJob = await this.db.select()
+            .from(reviewSyncJobs)
+            .where(eq(reviewSyncJobs.id, id))
+            .limit(1);
+            
+          if (existingJob[0]) {
+            // If this is the same job trying to update with the same task ID, just return it
+            const currentJob = existingJob[0];
+            if (currentJob.dataforSeoTaskId === updates.dataforSeoTaskId) {
+              console.log(`[INFO] Same job updating with same task ID, skipping duplicate update`);
+              return currentJob;
+            }
+            
+            // Different task ID conflict - remove the task ID from updates and proceed
+            console.log(`[WARN] Task ID conflict detected, updating job without task ID change`);
+            const { dataforSeoTaskId, ...safeUpdates } = updates;
+            const result = await this.db.update(reviewSyncJobs).set(safeUpdates).where(eq(reviewSyncJobs.id, id)).returning();
+            return result[0];
+          }
+        }
+      }
+      
+      // Re-throw other errors
+      throw error;
+    }
   }
 
   // Google OAuth Token methods
@@ -580,6 +666,12 @@ export class MemStorage implements IStorage {
     return Array.from(this.users.values()).find((user) => user.email === email);
   }
 
+  async getUserByExternalId(externalUserId: string, authProvider: string): Promise<User | undefined> {
+    return Array.from(this.users.values()).find((user) => 
+      user.externalUserId === externalUserId && user.authProvider === authProvider
+    );
+  }
+
   async createUser(userData: InsertUser & { passwordHash: string }): Promise<User> {
     const id = randomUUID();
     const { password, ...userDataWithoutPassword } = userData as any;
@@ -591,6 +683,25 @@ export class MemStorage implements IStorage {
       resetPasswordToken: null,
       resetPasswordExpires: null,
       lastLoginAt: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    this.users.set(id, user);
+    return user;
+  }
+
+  async createOAuthUser(userData: InsertUser): Promise<User> {
+    const id = randomUUID();
+    const { password, ...userDataWithoutPassword } = userData as any;
+    const user: User = {
+      ...userDataWithoutPassword,
+      id,
+      passwordHash: null, // OAuth users don't have passwords
+      isEmailVerified: true, // OAuth users are pre-verified
+      emailVerificationToken: null,
+      resetPasswordToken: null,
+      resetPasswordExpires: null,
+      lastLoginAt: new Date(),
       createdAt: new Date(),
       updatedAt: new Date(),
     };
@@ -611,6 +722,47 @@ export class MemStorage implements IStorage {
     const user = this.users.get(id);
     if (user) {
       this.users.set(id, { ...user, passwordHash, updatedAt: new Date() });
+    }
+  }
+
+  // Required by Replit Auth - upserts user based on external ID
+  async upsertUser(userData: { id: string; email?: string | null; firstName?: string | null; lastName?: string | null; profileImageUrl?: string | null; }): Promise<User> {
+    const existingUser = this.users.get(userData.id);
+    
+    if (existingUser) {
+      // Update existing user
+      const updatedUser: User = {
+        ...existingUser,
+        email: userData.email || existingUser.email,
+        firstName: userData.firstName || existingUser.firstName,
+        lastName: userData.lastName || existingUser.lastName,
+        profileImageUrl: userData.profileImageUrl || existingUser.profileImageUrl,
+        lastLoginAt: new Date(),
+        updatedAt: new Date(),
+      };
+      this.users.set(userData.id, updatedUser);
+      return updatedUser;
+    } else {
+      // Create new user
+      const user: User = {
+        id: userData.id,
+        email: userData.email ?? null,
+        firstName: userData.firstName ?? null,
+        lastName: userData.lastName ?? null,
+        profileImageUrl: userData.profileImageUrl ?? null,
+        authProvider: 'replit',
+        externalUserId: userData.id,
+        passwordHash: null, // OAuth users don't have passwords
+        isEmailVerified: true, // OAuth users are pre-verified
+        emailVerificationToken: null,
+        resetPasswordToken: null,
+        resetPasswordExpires: null,
+        lastLoginAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      this.users.set(userData.id, user);
+      return user;
     }
   }
 

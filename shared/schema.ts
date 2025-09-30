@@ -1,15 +1,18 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, boolean, integer, uniqueIndex, index } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, boolean, integer, uniqueIndex, index, jsonb } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-// User accounts table - users can own multiple businesses
+// User accounts table - supports both password and OAuth authentication
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  email: text("email").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
+  email: text("email").unique(), // Made nullable for OAuth users who might not have email
+  passwordHash: text("password_hash"), // Made nullable for OAuth users
   firstName: text("first_name"),
   lastName: text("last_name"),
+  profileImageUrl: varchar("profile_image_url"), // For OAuth profile pictures
+  authProvider: text("auth_provider").default("password"), // 'password', 'replit', etc.
+  externalUserId: text("external_user_id"), // For OAuth provider user IDs
   isEmailVerified: boolean("is_email_verified").default(false).notNull(),
   emailVerificationToken: text("email_verification_token"),
   resetPasswordToken: text("reset_password_token"),
@@ -19,7 +22,19 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ({
   emailIndex: uniqueIndex("users_email_idx").on(table.email),
+  externalUserIndex: uniqueIndex("users_external_user_idx").on(table.externalUserId, table.authProvider),
 }));
+
+// Session storage table (reusing existing user_sessions table for compatibility)
+export const sessions = pgTable(
+  "user_sessions",
+  {
+    sid: varchar("sid").primaryKey(),
+    sess: jsonb("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (table) => [index("IDX_session_expire").on(table.expire)],
+);
 
 export const businesses = pgTable("businesses", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),

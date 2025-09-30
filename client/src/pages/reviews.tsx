@@ -12,7 +12,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { 
   Star, Search, Filter, Plus, Import, MessageSquare, ExternalLink, 
   Check, X, Eye, EyeOff, MoreHorizontal, Calendar, Globe, MapPin, Code,
-  ArrowLeft, Bell, Video, Reply, Settings, AlertCircle, CheckCircle, Link as LinkIcon
+  ArrowLeft, Bell, Video, Reply, Settings, AlertCircle, CheckCircle, Link as LinkIcon, Loader2
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from 'wouter';
@@ -49,22 +49,67 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
     queryKey: ['/api/businesses', businessId, 'testimonials'],
   });
 
-  const syncReviewsMutation = useMutation({
-    mutationFn: async (source: string) => {
-      return apiRequest('POST', `/api/businesses/${businessId}/sync-reviews/comprehensive`, { source });
+  // Fetch sync status for real-time sync indicators
+  const { data: syncStatusData } = useQuery<{
+    syncStatus: Record<string, {
+      status: string;
+      reviewsFound: number;
+      reviewsImported: number;
+      startedAt?: string;
+      completedAt?: string;
+      errorMessage?: string;
+      lastUpdated: string;
+    }>;
+    lastRefresh: string;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'review-sync-status'],
+    enabled: !!businessId,
+    refetchInterval: 5000, // Refresh every 5 seconds for real-time updates
+  });
+  
+  // Check if syncs are currently running
+  const isGoogleSyncing = syncStatusData?.syncStatus?.google?.status === 'running' || syncStatusData?.syncStatus?.google?.status === 'pending';
+  const isTripAdvisorSyncing = syncStatusData?.syncStatus?.tripadvisor?.status === 'running' || syncStatusData?.syncStatus?.tripadvisor?.status === 'pending';
+
+  // Google sync mutation using robust endpoint
+  const syncGoogleReviewsMutation = useMutation({
+    mutationFn: async (placeId: string) => {
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/google/sync-robust`, { place_id: placeId });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
       toast({
         title: 'Success',
-        description: 'Reviews synced successfully!',
+        description: 'Google reviews sync started successfully!',
       });
     },
     onError: () => {
       toast({
         title: 'Error',
-        description: 'Failed to sync reviews. Please try again.',
+        description: 'Failed to sync Google reviews. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // TripAdvisor sync mutation using robust endpoint
+  const syncTripAdvisorReviewsMutation = useMutation({
+    mutationFn: async (tripadvisorUrl: string) => {
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/tripadvisor/sync-robust`, { tripadvisorUrl });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+      toast({
+        title: 'Success',
+        description: 'TripAdvisor reviews sync started successfully!',
+      });
+    },
+    onError: () => {
+      toast({
+        title: 'Error',
+        description: 'Failed to sync TripAdvisor reviews. Please try again.',
         variant: 'destructive',
       });
     },
@@ -258,6 +303,23 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             <BusinessSelector />
           </div>
         </div>
+        {/* Sync Status Indicators */}
+        {(isGoogleSyncing || isTripAdvisorSyncing) && (
+          <div className="flex flex-wrap gap-4 mt-4 text-sm">
+            {isGoogleSyncing && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded-lg">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span data-testid="google-sync-status">Currently syncing Google reviews...</span>
+              </div>
+            )}
+            {isTripAdvisorSyncing && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-300 rounded-lg">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span data-testid="tripadvisor-sync-status">Currently syncing TripAdvisor reviews...</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="container mx-auto px-4 py-8">
@@ -272,8 +334,18 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
         </div>
         <div className="flex gap-2">
           <Button
-            onClick={() => syncReviewsMutation.mutate('google')}
-            disabled={syncReviewsMutation.isPending}
+            onClick={() => {
+              if (business?.placeId) {
+                syncGoogleReviewsMutation.mutate(business.placeId);
+              } else {
+                toast({
+                  title: 'Error',
+                  description: 'Google Place ID not configured. Please add it in Settings.',
+                  variant: 'destructive',
+                });
+              }
+            }}
+            disabled={syncGoogleReviewsMutation.isPending || !business?.placeId}
             className="bg-blue-600 hover:bg-blue-700"
             data-testid="button-sync-google"
           >
@@ -281,8 +353,18 @@ export default function ReviewsPage({ businessId }: ReviewsPageProps) {
             Sync Google
           </Button>
           <Button
-            onClick={() => syncReviewsMutation.mutate('tripadvisor')}
-            disabled={syncReviewsMutation.isPending}
+            onClick={() => {
+              if (business?.tripadvisorReviewUrl) {
+                syncTripAdvisorReviewsMutation.mutate(business.tripadvisorReviewUrl);
+              } else {
+                toast({
+                  title: 'Error',
+                  description: 'TripAdvisor URL not configured. Please add it in Settings.',
+                  variant: 'destructive',
+                });
+              }
+            }}
+            disabled={syncTripAdvisorReviewsMutation.isPending || !business?.tripadvisorReviewUrl}
             className="bg-green-600 hover:bg-green-700"
             data-testid="button-sync-tripadvisor"
           >

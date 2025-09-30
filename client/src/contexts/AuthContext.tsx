@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { User, Business } from "@shared/schema";
 
 interface AuthUser {
@@ -70,6 +70,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
       } catch (error) {
         console.warn('Failed to save selected business to localStorage:', error);
       }
+      // Invalidate auth cache to refetch with new business
+      queryClient.invalidateQueries({ queryKey: ['/api/auth/me'] });
     } catch (error) {
       console.error('Failed to switch business:', error);
     }

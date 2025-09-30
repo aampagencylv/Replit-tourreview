@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { 
   X, Plus, ArrowLeft, Bell, Settings, Globe, CheckCircle, AlertCircle, 
-  ExternalLink, Zap, Database, Shield, Webhook
+  ExternalLink, Zap, Database, Shield, Webhook, Search, MapPin, Loader2
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Link } from "wouter";
@@ -26,6 +26,10 @@ interface SettingsPageProps {
 export default function SettingsPage({ businessId }: SettingsPageProps) {
   const { toast } = useToast();
   const [newServiceType, setNewServiceType] = useState("");
+  const [tripAdvisorUrl, setTripAdvisorUrl] = useState("");
+  const [businessSearchQuery, setBusinessSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<any[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
 
   // Fetch business data
   const { data: business, isLoading } = useQuery({
@@ -35,6 +39,13 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
       return response.json() as Promise<Business>;
     }
   });
+
+  // Initialize TripAdvisor URL when business data loads
+  useEffect(() => {
+    if (business?.tripadvisorReviewUrl) {
+      setTripAdvisorUrl(business.tripadvisorReviewUrl);
+    }
+  }, [business?.tripadvisorReviewUrl]);
 
   // Fetch Google My Business connection status
   const { data: googleStatus } = useQuery<{
@@ -50,17 +61,50 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     queryKey: ['/api/businesses', businessId, 'google-status'],
   });
 
+  // Fetch sync status for real-time sync indicators
+  const { data: syncStatusData } = useQuery<{
+    syncStatus: Record<string, {
+      status: string;
+      reviewsFound: number;
+      reviewsImported: number;
+      startedAt?: string;
+      completedAt?: string;
+      errorMessage?: string;
+      lastUpdated: string;
+    }>;
+    lastRefresh: string;
+  }>({
+    queryKey: ['/api/businesses', businessId, 'review-sync-status'],
+    enabled: !!businessId,
+    refetchInterval: 5000, // Refresh every 5 seconds for real-time updates
+  });
+  
+  // Check if syncs are currently running
+  const isGoogleSyncing = syncStatusData?.syncStatus?.google?.status === 'running' || syncStatusData?.syncStatus?.google?.status === 'pending';
+  const isTripAdvisorSyncing = syncStatusData?.syncStatus?.tripadvisor?.status === 'running' || syncStatusData?.syncStatus?.tripadvisor?.status === 'pending';
+
   // Update business mutation
   const updateBusinessMutation = useMutation({
-    mutationFn: async (updates: Partial<Business>) => {
-      const response = await apiRequest("PATCH", `/api/businesses/${businessId}`, updates);
-      return response.json();
+    mutationFn: async (updates: Partial<Business & { _autoSyncTripAdvisor?: boolean }>) => {
+      // Remove internal flags before sending to API
+      const { _autoSyncTripAdvisor, ...businessUpdates } = updates;
+      const response = await apiRequest("PATCH", `/api/businesses/${businessId}`, businessUpdates);
+      return { data: await response.json(), shouldAutoSync: _autoSyncTripAdvisor, tripadvisorUrl: businessUpdates.tripadvisorReviewUrl };
     },
-    onSuccess: () => {
-      toast({
-        title: "Settings updated!",
-        description: "Your business settings have been saved successfully.",
-      });
+    onSuccess: (result) => {
+      if (result.shouldAutoSync && result.tripadvisorUrl) {
+        toast({
+          title: "TripAdvisor URL saved!",
+          description: "Starting automatic review sync...",
+        });
+        // Automatically trigger TripAdvisor review sync with the known URL
+        triggerTripAdvisorSyncMutation.mutate(result.tripadvisorUrl);
+      } else {
+        toast({
+          title: "Settings updated!",
+          description: "Your business settings have been saved successfully.",
+        });
+      }
       queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
     },
     onError: (error: any) => {
@@ -111,6 +155,105 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
     },
   });
 
+  // Business search functionality
+  const searchBusinessMutation = useMutation({
+    mutationFn: async (query: string) => {
+      const response = await apiRequest('GET', `/api/business/search?query=${encodeURIComponent(query)}`);
+      return response.json();
+    },
+    onSuccess: (data) => {
+      setSearchResults(data.businesses || []);
+      setIsSearching(false);
+    },
+    onError: () => {
+      toast({
+        title: 'Search Error',
+        description: 'Failed to search for businesses. Please try again.',
+        variant: 'destructive',
+      });
+      setIsSearching(false);
+    },
+  });
+
+  // Set Place ID
+  const setPlaceIdMutation = useMutation({
+    mutationFn: async (placeId: string) => {
+      const response = await apiRequest('PATCH', `/api/businesses/${businessId}`, { placeId });
+      return { data: await response.json(), placeId };
+    },
+    onSuccess: (result) => {
+      toast({
+        title: 'Success!',
+        description: 'Google Place ID set successfully. Starting automatic review sync...',
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+      setSearchResults([]);
+      setBusinessSearchQuery('');
+      
+      // Automatically trigger Google review sync with the known Place ID
+      triggerGoogleSyncMutation.mutate(result.placeId);
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Error',
+        description: 'Failed to update Place ID. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Automatic Google review sync after Place ID is set
+  const triggerGoogleSyncMutation = useMutation({
+    mutationFn: async (placeId: string) => {
+      // Use the working robust sync endpoint that requires place_id
+      if (!placeId) {
+        throw new Error('Place ID is required for Google review sync');
+      }
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/google/sync-robust`, { place_id: placeId });
+    },
+    onSuccess: () => {
+      toast({
+        title: 'Google Reviews Syncing',
+        description: 'Your Google reviews are being imported using the robust sync method.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Sync Error',
+        description: error?.message || 'Failed to start Google review sync. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  // Automatic TripAdvisor review sync after URL is set
+  const triggerTripAdvisorSyncMutation = useMutation({
+    mutationFn: async (tripadvisorUrl: string) => {
+      // Use the working robust sync endpoint that requires tripadvisorUrl
+      if (!tripadvisorUrl) {
+        throw new Error('TripAdvisor URL is required for TripAdvisor review sync');
+      }
+      return apiRequest('POST', `/api/businesses/${businessId}/reviews/tripadvisor/sync-robust`, { tripadvisorUrl });
+    },
+    onSuccess: () => {
+      toast({
+        title: 'TripAdvisor Reviews Syncing',
+        description: 'Your TripAdvisor reviews are being imported using the robust sync method.',
+      });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId, 'external-reviews'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/businesses', businessId] });
+    },
+    onError: (error: any) => {
+      toast({
+        title: 'Sync Error',
+        description: error?.message || 'Failed to start TripAdvisor review sync. Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
   const handleAddServiceType = () => {
     if (!newServiceType.trim() || !business) return;
     
@@ -135,7 +278,13 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
   };
 
   const handleUpdateTripAdvisorReviewUrl = (tripadvisorReviewUrl: string) => {
-    updateBusinessMutation.mutate({ tripadvisorReviewUrl: tripadvisorReviewUrl || null });
+    // Check if this is a new URL (not just re-saving the same URL)
+    const isNewUrl = !!(tripadvisorReviewUrl && tripadvisorReviewUrl !== business?.tripadvisorReviewUrl);
+    
+    updateBusinessMutation.mutate({ 
+      tripadvisorReviewUrl: tripadvisorReviewUrl || null,
+      _autoSyncTripAdvisor: isNewUrl // Internal flag to trigger auto-sync
+    });
   };
 
   const handleConnectGoogle = () => {
@@ -148,6 +297,26 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
       return;
     }
     connectGoogleMutation.mutate();
+  };
+
+  const handleSearchBusiness = () => {
+    if (!businessSearchQuery.trim()) return;
+    setIsSearching(true);
+    setSearchResults([]);
+    searchBusinessMutation.mutate(businessSearchQuery);
+  };
+
+  const handleSelectBusiness = (result: any) => {
+    const placeId = result.place_id || result.placeId;
+    if (!placeId) {
+      toast({
+        title: 'Error',
+        description: 'Place ID not found in search result',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setPlaceIdMutation.mutate(placeId);
   };
 
   if (isLoading) {
@@ -301,6 +470,12 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
                       : 'Connect to enable review response functionality'
                     }
                   </div>
+                  {isGoogleSyncing && (
+                    <div className="flex items-center gap-2 mt-2 text-sm text-blue-600">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="font-medium" data-testid="google-sync-status">Currently syncing Google reviews...</span>
+                    </div>
+                  )}
                   {googleStatus?.connected && googleStatus.expiresAt && (
                     <div className="text-xs text-muted-foreground mt-1">
                       Access expires: {new Date(googleStatus.expiresAt).toLocaleDateString()}
@@ -344,6 +519,65 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
               </div>
             </div>
 
+            {/* Business Search Section */}
+            {!business.placeId && (
+              <div className="space-y-4 p-4 border rounded-lg bg-muted/50">
+                <div className="space-y-2">
+                  <Label htmlFor="business-search">Find Your Business</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="business-search"
+                      placeholder="Search for your business name (e.g. Vegas Jeep Tours)"
+                      value={businessSearchQuery}
+                      onChange={(e) => setBusinessSearchQuery(e.target.value)}
+                      onKeyPress={(e) => e.key === 'Enter' && handleSearchBusiness()}
+                      data-testid="input-business-search"
+                    />
+                    <Button
+                      onClick={handleSearchBusiness}
+                      disabled={isSearching || !businessSearchQuery.trim()}
+                      data-testid="button-search-business"
+                    >
+                      {isSearching ? 'Searching...' : 'Search'}
+                    </Button>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Search for your business to automatically set the Google Place ID for enhanced integration
+                  </p>
+                </div>
+
+                {/* Search Results */}
+                {searchResults.length > 0 && (
+                  <div className="space-y-2">
+                    <Label>Search Results</Label>
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {searchResults.map((result, index) => (
+                        <div
+                          key={index}
+                          className="flex items-center justify-between p-3 border rounded cursor-pointer hover:bg-background"
+                          onClick={() => handleSelectBusiness(result)}
+                          data-testid={`result-business-${index}`}
+                        >
+                          <div>
+                            <div className="font-medium">{result.name}</div>
+                            <div className="text-sm text-muted-foreground">{result.address}</div>
+                            {result.rating && (
+                              <div className="text-xs text-muted-foreground">
+                                Rating: {result.rating} ⭐ ({result.total_ratings} reviews)
+                              </div>
+                            )}
+                          </div>
+                          <Button size="sm" variant="outline">
+                            Select
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label htmlFor="google-review-url">Google Review Collection URL</Label>
               <Input
@@ -360,12 +594,12 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
           </CardContent>
         </Card>
 
-        {/* DataForSEO Integration */}
-        <Card data-testid="card-dataforseo-integration">
+        {/* Google Reviews */}
+        <Card data-testid="card-google-reviews">
           <CardHeader>
             <CardTitle className="flex items-center">
-              <Database className="mr-2 h-5 w-5" />
-              DataForSEO Integration
+              <Search className="mr-2 h-5 w-5" />
+              Google Reviews
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -373,9 +607,9 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
               <div className="flex items-center space-x-3">
                 <div className="w-3 h-3 rounded-full bg-green-500" />
                 <div>
-                  <div className="font-medium">DataForSEO Connected</div>
+                  <div className="font-medium">Google Integration Active</div>
                   <div className="text-sm text-muted-foreground">
-                    Automatically imports reviews from Google and TripAdvisor
+                    Automatically imports reviews from Google
                   </div>
                   {business.lastSyncDate && (
                     <div className="text-xs text-muted-foreground mt-1">
@@ -387,31 +621,10 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
               <Badge variant="secondary">Active</Badge>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <Label>Google Reviews</Label>
-                <div className="text-2xl font-bold">{business.googleReviewCount || 0}</div>
-                <p className="text-sm text-muted-foreground">Total available reviews</p>
-              </div>
-              <div className="space-y-2">
-                <Label>TripAdvisor Reviews</Label>
-                <div className="text-2xl font-bold">{business.tripadvisorReviewCount || 0}</div>
-                <p className="text-sm text-muted-foreground">Total available reviews</p>
-              </div>
-            </div>
-
             <div className="space-y-2">
-              <Label htmlFor="tripadvisor-review-url">TripAdvisor Review Collection URL</Label>
-              <Input
-                id="tripadvisor-review-url"
-                placeholder="https://www.tripadvisor.com/UserReviewEdit-..."
-                value={business.tripadvisorReviewUrl || ""}
-                onChange={(e) => handleUpdateTripAdvisorReviewUrl(e.target.value)}
-                data-testid="input-tripadvisor-review-url"
-              />
-              <p className="text-sm text-muted-foreground">
-                Your TripAdvisor review collection link
-              </p>
+              <Label>Google Reviews</Label>
+              <div className="text-2xl font-bold">{business.googleReviewCount || 0}</div>
+              <p className="text-sm text-muted-foreground">Total available reviews</p>
             </div>
 
             {business.placeId && (
@@ -425,6 +638,67 @@ export default function SettingsPage({ businessId }: SettingsPageProps) {
                 </p>
               </div>
             )}
+          </CardContent>
+        </Card>
+
+        {/* TripAdvisor Reviews */}
+        <Card data-testid="card-tripadvisor-reviews">
+          <CardHeader>
+            <CardTitle className="flex items-center">
+              <MapPin className="mr-2 h-5 w-5" />
+              TripAdvisor Reviews
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="flex items-center justify-between p-4 border rounded-lg">
+              <div className="flex items-center space-x-3">
+                <div className={`w-3 h-3 rounded-full ${business.tripadvisorReviewUrl ? 'bg-green-500' : 'bg-gray-400'}`} />
+                <div>
+                  <div className="font-medium">
+                    {business.tripadvisorReviewUrl ? 'TripAdvisor Integration Active' : 'TripAdvisor Not Configured'}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    Automatically imports reviews from TripAdvisor
+                  </div>
+                  {isTripAdvisorSyncing && (
+                    <div className="flex items-center gap-2 mt-2 text-sm text-blue-600">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span className="font-medium" data-testid="tripadvisor-sync-status">Currently syncing TripAdvisor reviews...</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              {business.tripadvisorReviewUrl && <Badge variant="secondary">Active</Badge>}
+            </div>
+
+            <div className="space-y-2">
+              <Label>TripAdvisor Reviews</Label>
+              <div className="text-2xl font-bold">{business.tripadvisorReviewCount || 0}</div>
+              <p className="text-sm text-muted-foreground">Total available reviews</p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="tripadvisor-review-url">TripAdvisor Review Collection URL</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="tripadvisor-review-url"
+                  placeholder="https://www.tripadvisor.com/UserReviewEdit-..."
+                  value={tripAdvisorUrl}
+                  onChange={(e) => setTripAdvisorUrl(e.target.value)}
+                  data-testid="input-tripadvisor-review-url"
+                />
+                <Button
+                  onClick={() => handleUpdateTripAdvisorReviewUrl(tripAdvisorUrl)}
+                  disabled={updateBusinessMutation.isPending}
+                  data-testid="button-save-tripadvisor"
+                >
+                  {updateBusinessMutation.isPending ? 'Saving...' : 'Save'}
+                </Button>
+              </div>
+              <p className="text-sm text-muted-foreground">
+                Your TripAdvisor review collection link
+              </p>
+            </div>
           </CardContent>
         </Card>
 

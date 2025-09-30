@@ -170,9 +170,14 @@ export class DataForSEOService {
         if (statusCode === 20000) {
           this.log.info(`Task ${taskId} completed after ${attempt} attempts`);
           return task;
-        } else if (statusCode > 10000 && statusCode < 40000) {
-          // Still processing (20100 created, 40602 in queue, etc.)
-          this.log.debug(`Task ${taskId} status ${statusCode} (attempt ${attempt})`);
+        } else if (statusCode === 20100 || statusCode === 40601 || statusCode === 40602 || statusCode === 40401 || (statusCode > 10000 && statusCode < 40000)) {
+          // Still processing - valid processing states:
+          // 20100: created
+          // 40601: Task Handed (being processed)
+          // 40602: Task In Queue (waiting to be processed)
+          // 40401: Task Not Found (may be temporary during task processing)
+          // Other 10000-40000 range: various processing states
+          this.log.debug(`Task ${taskId} status ${statusCode} (attempt ${attempt}) - still processing`);
         } else {
           // Error status
           const errorMsg = task?.status_message || 'Unknown error';
@@ -346,8 +351,13 @@ export class DataForSEOService {
       const fullTaskId = fullResponse.tasks[0].id;
       this.log.debug(`Full pull task created: ${fullTaskId}`);
 
-      // Wait for full task to complete
-      const fullTask = await this.waitForTask(fullTaskId, 900, config.source); // 15min for full pull
+      // Use generous dynamic timeout that scales with review count
+      const expectedReviews = probeTask.result?.[0]?.items_count || probeTask.result?.[0]?.reviews_count || probeTask.result?.[0]?.total_count || 0;
+      const generousTimeout = Math.max(7200, expectedReviews * 4); // At least 2 hours, +4 sec per review
+      this.log.info(`Expected ${expectedReviews} reviews, using generous timeout: ${generousTimeout}s (${Math.round(generousTimeout/60)} min)`);
+      
+      // Wait for task to complete with generous timeout
+      const fullTask = await this.waitForTask(fullTaskId, generousTimeout, config.source);
       // TODO: Process full results and return count
 
       console.log(`🎉 PROBE+FULL COMPLETE: ${config.source} workflow finished`);
@@ -424,8 +434,8 @@ export class DataForSEOService {
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
       this.log.info(`Probe found ${totalReviews} total reviews`);
       
-      // STEP 3: Calculate full depth and run full pull (exactly like Python script)
-      const fullDepth = Math.min(totalReviews, 500); // Cap at 500 to avoid huge costs
+      // STEP 3: Calculate full depth and run full pull (use all available reviews)
+      const fullDepth = totalReviews; // Import all available reviews
       const roundedDepth = Math.ceil(fullDepth / 10) * 10; // Round up to billing unit (like Python)
       
       this.log.info(`Will pull ${roundedDepth} reviews (rounded for billing)`);
@@ -449,15 +459,20 @@ export class DataForSEOService {
       const fullPullTaskId = fullPullResponse.tasks[0].id;
       this.log.debug(`Full-pull task created: ${fullPullTaskId}`);
       
-      // STEP 4: Wait for full-pull to complete (robust polling with longer timeout)
-      const fullPullTask = await this.waitForTask(fullPullTaskId, 900); // 15 min timeout for full pull
+      // STEP 4: Use generous dynamic timeout that scales with review count
+      const expectedReviews = probeResult?.items_count || probeResult?.reviews_count || probeResult?.total_count || 0;
+      const generousTimeout = Math.max(7200, expectedReviews * 4); // At least 2 hours, +4 sec per review
+      this.log.info(`Expected ${expectedReviews} reviews, using generous timeout: ${generousTimeout}s (${Math.round(generousTimeout/60)} min)`);
+      
+      // STEP 5: Wait for DataForSEO task to complete with generous timeout
+      const fullPullTask = await this.waitForTask(fullPullTaskId, generousTimeout);
       const fullPullResult = fullPullTask.result?.[0];
       
       if (!fullPullResult?.items) {
         throw new Error('Full-pull task completed but returned no reviews');
       }
       
-      // STEP 5: Process and save reviews with deduplication (like Python script)
+      // STEP 6: Process and save reviews with deduplication
       const reviews = fullPullResult.items;
       const existingReviewIds = new Set();
       
@@ -470,7 +485,6 @@ export class DataForSEOService {
       });
       
       let newReviewsCount = 0;
-      
       this.log.info(`Processing ${reviews.length} reviews, ${existingReviewIds.size} already exist`);
       
       for (const review of reviews) {
@@ -484,12 +498,12 @@ export class DataForSEOService {
             businessId,
             source: 'google',
             sourceReviewId: reviewId,
-            reviewerName: review.profile_name || 'Anonymous', // ✅ Fixed: Use profile_name
-            reviewerAvatar: review.profile_image_url || null, // ✅ Fixed: Use profile_image_url
-            rating: review.rating?.value || 0, // ✅ Fixed: Extract value from rating object
+            reviewerName: review.profile_name || 'Anonymous',
+            reviewerAvatar: review.profile_image_url || null,
+            rating: review.rating?.value || 0,
             reviewText: review.review_text || '',
-            reviewDate: new Date(review.timestamp || Date.now()), // ✅ Fixed: Use timestamp directly
-            sourceUrl: review.review_url || null, // ✅ Fixed: Use review_url
+            reviewDate: new Date(review.timestamp || Date.now()),
+            sourceUrl: review.review_url || null,
           });
           
           existingReviewIds.add(reviewId);
@@ -507,7 +521,7 @@ export class DataForSEOService {
         completedAt: new Date(),
       });
       
-      this.log.info(`Robust sync complete: Job ${job.id} - Found ${reviews.length}, Imported ${newReviewsCount} new reviews`);
+      this.log.info(`🎉 Robust Google sync complete: Job ${job.id} - ${newReviewsCount} new reviews imported`);
       return { 
         success: true, 
         jobId: job.id, 
@@ -1024,14 +1038,16 @@ export class DataForSEOService {
   // ASYNC CHUNKED: Start TripAdvisor reviews sync using DataForSEO's chunked approach
   async startTripAdvisorReviewsSync(businessId: string, businessName: string, tripadvisorUrl?: string, location: string = 'United States'): Promise<{ jobId: string; taskId: string }> {
     try {
-      console.log(`🚀 TRIPADVISOR CHUNKED: Starting sync for ${businessName} using ${tripadvisorUrl ? 'URL path' : 'keyword'}`);
+      // CRITICAL: Require explicit TripAdvisor URL - no keyword fallback
+      if (!tripadvisorUrl) {
+        throw new Error('TripAdvisor URL is required for review sync. Please configure the TripAdvisor URL in business settings.');
+      }
+      
+      console.log(`🚀 TRIPADVISOR CHUNKED: Starting sync for ${businessName} using TripAdvisor URL path`);
       
       // DataForSEO CHUNKED APPROACH: First create probe task (depth=10) to get total count
       const probeTaskData = [{
-        ...(tripadvisorUrl ? 
-          { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
-          { keyword: businessName }
-        ),
+        url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl),
         location_name: location,
         language_name: "English",
         depth: 10, // Probe to get reviews_count
@@ -1095,12 +1111,16 @@ export class DataForSEOService {
       
       console.log(`📊 TRIPADVISOR CHUNKED: ${totalReviews} total reviews found, starting ${roundedChunkSize}-review chunks`);
       
+      // 🚀 IMMEDIATE DASHBOARD UPDATE: Update reviewsFound as soon as probe completes
+      const { storage } = await import('../storage');
+      await storage.updateReviewSyncJob(syncJob.id, {
+        reviewsFound: totalReviews,
+      });
+      console.log(`⚡ IMMEDIATE UPDATE: Dashboard now shows ${totalReviews} total available TripAdvisor reviews`);
+      
       // Create first chunk task
       const chunkTaskData = [{
-        ...(metadata.tripadvisorUrl ? 
-          { url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl) } : 
-          { keyword: metadata.businessName }
-        ),
+        url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl),
         location_name: metadata.location,
         language_name: "English", 
         depth: roundedChunkSize,
@@ -1118,7 +1138,6 @@ export class DataForSEOService {
       const chunkTaskId = taskResponse.tasks[0].id;
       
       // FIXED: Update sync job with chunked tracking AND record chunk task mapping
-      const { storage } = await import('../storage');
       await storage.updateReviewSyncJob(syncJob.id, {
         dataforSeoTaskId: chunkTaskId, // Track current chunk task
         metadata: JSON.stringify({
@@ -1191,11 +1210,13 @@ export class DataForSEOService {
       if (shouldContinue) {
         // Create next chunk
         const nextChunkNumber = metadata.chunkNumber + 1;
+        // CRITICAL: Require explicit TripAdvisor URL - no keyword fallback
+        if (!metadata.tripadvisorUrl) {
+          throw new Error('TripAdvisor URL is required for chunk continuation. No keyword fallback allowed.');
+        }
+        
         const nextChunkTaskData = [{
-          ...(metadata.tripadvisorUrl ? 
-            { url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl) } : 
-            { keyword: metadata.businessName }
-          ),
+          url_path: this.extractTripAdvisorUrlPath(metadata.tripadvisorUrl),
           location_name: metadata.location,
           language_name: "English",
           depth: metadata.chunkSize,
@@ -1248,6 +1269,11 @@ export class DataForSEOService {
   // ROBUST POLLING: TripAdvisor reviews sync using direct polling (no webhooks)
   async startRobustTripAdvisorReviewsSync(businessId: string, businessName: string, tripadvisorUrl?: string, location: string = 'United States'): Promise<{ success: boolean; jobId: string; reviewsImported: number; error?: string }> {
     try {
+      // CRITICAL: Require explicit TripAdvisor URL - no keyword fallback
+      if (!tripadvisorUrl) {
+        throw new Error('TripAdvisor URL is required for review sync. Please configure the TripAdvisor URL in business settings.');
+      }
+      
       console.log(`🔥 ROBUST TRIPADVISOR SYNC: Starting synchronous TripAdvisor reviews import for business ${businessId}`);
       
       // Create sync job for tracking
@@ -1264,10 +1290,7 @@ export class DataForSEOService {
       
       // STEP 1: Run probe with depth=10 to get total count
       const probeTaskData = [{
-        ...(tripadvisorUrl ? 
-          { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
-          { keyword: businessName }
-        ),
+        url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl),
         location_name: location,
         language_name: "English",
         depth: 10, // Probe to get total count
@@ -1304,20 +1327,64 @@ export class DataForSEOService {
       const totalReviews = probeResult.reviews_count || probeResult.total_count || probeResult.items_count || probeResult.items?.length || 0;
       console.log(`📊 ROBUST TRIPADVISOR SYNC: Probe found ${totalReviews} total reviews`);
       
-      // STEP 3: Calculate full depth and run full pull
-      const fullDepth = Math.min(Math.ceil(totalReviews / 10) * 10, 2000); // Round to billing units, cap at 2000
+      // 🚀 IMMEDIATE DASHBOARD UPDATE: Update reviewsFound as soon as probe completes
+      await storage.updateReviewSyncJob(job.id, {
+        reviewsFound: totalReviews,
+      });
+      console.log(`⚡ IMMEDIATE UPDATE: Dashboard now shows ${totalReviews} total available TripAdvisor reviews`);
       
-      if (fullDepth > 10) {
-        console.log(`🎯 ROBUST TRIPADVISOR SYNC: Starting full pull for ${fullDepth} reviews`);
+      // STEP 3: Calculate smart depth - only pull NEW reviews we don't have
+      const existingReviews = await storage.getExternalReviewsBySource(businessId, 'tripadvisor');
+      const existingCount = existingReviews.length;
+      const newReviewsNeeded = Math.max(0, totalReviews - existingCount);
+      
+      console.log(`📋 SMART DEPTH: Already have ${existingCount} TripAdvisor reviews, need ${newReviewsNeeded} new ones`);
+      
+      if (newReviewsNeeded === 0) {
+        console.log(`✅ SMART DEPTH: No new reviews needed, all ${totalReviews} reviews already imported`);
+        
+        await storage.updateReviewSyncJob(job.id, {
+          status: 'completed',
+          completedAt: new Date(),
+          reviewsImported: 0,
+          errorMessage: null
+        });
+        
+        return { success: true, jobId: job.id, reviewsImported: 0 };
+      }
+      
+      // Calculate efficient depth - round to billing units (multiples of 10), use DataForSEO max limit
+      const smartDepth = Math.max(10, Math.min(Math.ceil(newReviewsNeeded / 10) * 10, 4490));
+      
+      if (newReviewsNeeded <= 10) {
+        // For small deltas (1-10), use probe results directly
+        console.log(`📋 SMALL DELTA: Only ${newReviewsNeeded} new reviews needed, using probe results`);
+        
+        const probeReviews = probeResult.items || [];
+        if (probeReviews.length > 0) {
+          const reviewData = this.transformTripAdvisorReviews(probeReviews, businessId);
+          const savedReviews = await storage.upsertExternalReviews(reviewData);
+          
+          await storage.updateReviewSyncJob(job.id, {
+            status: 'completed',
+            completedAt: new Date(),
+            reviewsImported: savedReviews.length,
+            errorMessage: null
+          });
+          
+          console.log(`✅ SMALL DELTA: Successfully imported ${savedReviews.length} reviews from probe`);
+          return { success: true, jobId: job.id, reviewsImported: savedReviews.length };
+        }
+      }
+      
+      if (newReviewsNeeded > 10) {
+        console.log(`🎯 ROBUST TRIPADVISOR SYNC: Starting smart pull for ${smartDepth} reviews (${newReviewsNeeded} new needed)`);
         
         const fullTaskData = [{
-          ...(tripadvisorUrl ? 
-            { url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl) } : 
-            { keyword: businessName }
-          ),
+          url_path: this.extractTripAdvisorUrlPath(tripadvisorUrl),
           location_name: location,
           language_name: "English",
-          depth: fullDepth,
+          depth: smartDepth,
           sort_by: "most_recent",
           tag: `robust_ta_full_${businessId}`,
         }];
@@ -1337,12 +1404,12 @@ export class DataForSEOService {
         });
         
         // STEP 4: Wait for full task to complete
-        const fullTask = await this.waitForTask(fullTaskId, 600, 'tripadvisor'); // 10 min timeout for full pull
+        const fullTask = await this.waitForTask(fullTaskId, 600, 'tripadvisor'); // 10 min timeout for smart pull
         const fullResult = fullTask.result?.[0];
         
         if (fullResult?.items) {
           const reviews = fullResult.items;
-          console.log(`📥 ROBUST TRIPADVISOR SYNC: Processing ${reviews.length} reviews`);
+          console.log(`📥 ROBUST TRIPADVISOR SYNC: Processing ${reviews.length} reviews (smart depth: ${smartDepth})`);
           
           // Process reviews with corrected field mappings
           const processedReviews = reviews
